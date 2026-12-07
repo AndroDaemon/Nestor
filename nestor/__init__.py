@@ -3,6 +3,6 @@
 Stack: GigaAM v3 (ASR) + sherpa-onnx (diarization), both running locally.
 """
 
-__version__ = "1.6.1"
+__version__ = "1.7.0"
 
 __all__ = ["__version__"]

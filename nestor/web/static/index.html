@@ -235,15 +235,16 @@
   .job .job-details .diag-actions button:hover { border-color: var(--accent); }
   /* ----------------------------------------- проекты и состояние разбора */
   /* Секция проекта в рейле: заголовок со сворачиванием, как папка. Пустые
-     проекты не показываются; «Без проекта» — последняя секция. */
-  .rail-section { margin-bottom: 1px; }
+     проекты видны и служат целью перетаскивания; «Без проекта» — последняя
+     секция. Фильтр рейла прячет пустые секции, чтобы не заслонять результат. */
+  .rail-section { margin-bottom: 1px; border-radius: 8px; }
   .rail-section-head {
     display: flex; align-items: center; gap: 6px; width: 100%;
     padding: 5px 7px; border: 0; background: none; color: var(--muted);
     font: inherit; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
     cursor: pointer; border-radius: 7px; text-align: left;
   }
-  .rail-section-head:hover { background: var(--panel); color: var(--text); }
+  .rail-section-head:hover, .rail-section-head:focus-visible { background: var(--panel); color: var(--text); }
   .rail-section-head .arrow {
     flex: none; width: 9px; font-size: 9px; line-height: 1;
     transition: transform .12s; color: var(--muted);
@@ -252,8 +253,44 @@
   .rail-section-head .pdot { width: 8px; height: 8px; border-radius: 3px; flex: none; }
   .rail-section-head .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rail-section-head .pcount { margin-left: auto; flex: none; font-size: 10px; color: var(--muted); }
+  /* Per-project actions: rename, colour, delete. Quiet until the section is
+     hovered or the menu is open, so headers stay a single line. */
+  .rail-section-head .rail-section-more {
+    flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
+    background: none; color: var(--muted); font: inherit; font-size: 13px; line-height: 1;
+    cursor: pointer; opacity: 0; transition: opacity .12s;
+  }
+  .rail-section-head:hover .rail-section-more,
+  .rail-section-head:focus-within .rail-section-more,
+  .rail-section-head .rail-section-more[aria-expanded="true"] { opacity: 1; }
+  .rail-section-head .rail-section-more:hover { background: var(--line-2); color: var(--text); }
   .rail-section-body { display: none; }
   .rail-section.open .rail-section-body { display: block; }
+  /* A section that is a drop target while a record is dragged over it. */
+  .rail-section.drop-target {
+    outline: 1px dashed var(--accent); outline-offset: -1px;
+    background: rgba(255, 52, 149, .07);
+  }
+  .rail-section.drop-target .rail-section-head { color: var(--text); }
+  .rail-empty {
+    padding: 6px 9px 8px; color: var(--muted); font-size: 11px; line-height: 1.35;
+    border: 1px dashed var(--line-2); border-radius: 7px; margin: 2px 0 4px;
+  }
+  .job.dragging { opacity: .45; }
+  /* The card flashes after it lands in another project (drag or menu). */
+  .job.just-moved { animation: job-moved 1.2s ease-out; }
+  @keyframes job-moved {
+    0% { box-shadow: 0 0 0 2px var(--accent); background: rgba(255, 52, 149, .14); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 52, 149, 0); }
+  }
+  /* Colour picker inside the project menu. */
+  .pj-colors { display: grid; grid-template-columns: repeat(6, 20px); gap: 6px; padding: 6px; }
+  .pj-colors button {
+    width: 20px; height: 20px; padding: 0; border-radius: 6px; cursor: pointer;
+    border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25);
+  }
+  .pj-colors button:hover { border-color: var(--text); }
+  .pj-colors button.on { border-color: var(--text); }
   /* Маркер состояния разбора: квадратик в начале имени (форма отличается от
      круглой точки статуса обработки). Он же — отметка «Завершено». */
   .edot {
@@ -578,6 +615,28 @@
   .sheet-title:hover { background: var(--panel); box-shadow: -6px 0 0 var(--panel), 6px 0 0 var(--panel); }
   .sheet-sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; display: flex; gap: 14px; flex-wrap: wrap; }
   .sheet-org { margin-top: 7px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  /* Two nested rings: the outer one is how much of the transcript is resolved
+     (named or deliberately marked as background), the inner one is how many
+     people already have a name. The inner ring is small on purpose — when it
+     fills, it reads as a near-solid dot. */
+  .ready-donut {
+    flex: none; position: relative; width: 44px; height: 44px;
+    margin: 2px 0 0 8px; color: var(--muted);
+  }
+  .ready-donut svg { display: block; transform: rotate(-90deg); }
+  .ready-donut .rd-track { fill: none; stroke: var(--line-2); stroke-width: 4; }
+  .ready-donut .rd-val {
+    fill: none; stroke-width: 4; stroke-linecap: round;
+    transition: stroke-dashoffset .35s ease;
+  }
+  .ready-donut .rd-outer { stroke: var(--accent); }
+  .ready-donut .rd-inner { stroke: var(--ok); }
+  .ready-donut .rd-num {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text);
+    pointer-events: none;
+  }
+  .ready-donut.all-done .rd-num { color: var(--ok); }
   /* Итоговая строка под заголовком записи: сколько спикеров нашлось и что с
      этим можно сделать сразу, не разыскивая действия в меню по правому клику. */
   .result-bar {
@@ -666,17 +725,68 @@
   }
   #btn-video.active { border-color: var(--accent); color: var(--accent); }
   .speakers-panel {
-    flex: none; width: 224px; align-self: stretch;
-    display: flex; flex-direction: column; gap: 3px;
-    min-height: 0; overflow-y: auto;
-    padding: 6px 6px 10px; margin-bottom: 12px; background: var(--bg-2);
+    flex: none; width: 448px; align-self: stretch;
+    display: flex; flex-direction: column; gap: 6px;
+    min-height: 0; overflow: hidden;
+    padding: 8px 8px 10px; margin-bottom: 12px; background: var(--bg-2);
     border: 1px solid var(--line); border-radius: 10px;
   }
-  .speakers-panel::-webkit-scrollbar { width: 6px; }
-  .speakers-panel::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
   .speakers-panel .panel-title {
     color: var(--muted); font-size: 11px; letter-spacing: .1em;
     text-transform: uppercase; padding: 2px 6px 5px;
+    display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  }
+  .speakers-panel .panel-title b { color: var(--text); letter-spacing: 0; font-weight: 600; text-transform: none; }
+  .spk-summary {
+    margin-left: auto; text-transform: none; letter-spacing: 0;
+    color: var(--muted); font-size: 10.5px;
+  }
+  /* Two lanes: what still needs a human decision and what is finished. The
+     lanes scroll on their own, so the header and the column counts stay put. */
+  .spk-board {
+    display: flex; gap: 8px; flex: 1 1 auto; min-height: 0; align-items: stretch;
+  }
+  .spk-col {
+    flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+    overflow-y: auto; padding: 0 3px 4px 0;
+  }
+  .spk-col::-webkit-scrollbar { width: 6px; }
+  .spk-col::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 3px; }
+  .spk-col-head {
+    position: sticky; top: 0; z-index: 2; background: var(--bg-2);
+    display: flex; align-items: center; gap: 6px; padding: 2px 1px 5px;
+    font-size: 11px; letter-spacing: .04em; color: var(--muted);
+    text-transform: uppercase; border-bottom: 1px solid var(--line);
+  }
+  .spk-col-head .n {
+    margin-left: auto; min-width: 18px; text-align: center;
+    border-radius: 99px; padding: 0 5px; font-size: 10.5px;
+    background: var(--line-2); color: var(--text); letter-spacing: 0;
+  }
+  .spk-col.review .spk-col-head { color: #fbbf24; }
+  .spk-col.review .spk-col-head .n { background: rgba(245,158,11,.22); color: #fbbf24; }
+  .spk-col.done .spk-col-head { color: var(--ok); }
+  .spk-col.done .spk-col-head .n { background: rgba(52,211,153,.18); color: var(--ok); }
+  .spk-empty {
+    color: var(--muted); font-size: 11.5px; padding: 8px 4px; line-height: 1.4;
+  }
+  /* Explicit per-card state, so "named" and "recognised but unchecked" never
+     look the same at a glance. */
+  .spk-state {
+    display: flex; align-items: center; gap: 5px;
+    font-size: 10.5px; color: var(--muted); padding: 0 1px;
+  }
+  .spk-state .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex: none; }
+  .chip.need-review { border-color: rgba(245,158,11,.45); }
+  .chip.need-review .spk-state { color: #fbbf24; }
+  .chip.need-review .spk-state .dot { background: #f59e0b; }
+  .chip.is-done .spk-state { color: var(--ok); }
+  .chip.is-done .spk-state .dot { background: #34d399; }
+  /* A just-named speaker flies to the other lane; the flash explains the jump. */
+  .chip.just-moved { animation: spk-moved 1.4s ease-out; }
+  @keyframes spk-moved {
+    0% { box-shadow: 0 0 0 2px rgba(52,211,153,.85); background: rgba(52,211,153,.12); }
+    100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); background: var(--panel); }
   }
   /* строка спикера: полная ширина, поэтому показ кнопок при наведении
      больше не «раздвигает» соседей и не переносит элемент на новую строку.
@@ -907,7 +1017,32 @@
     padding: 8px 16px 12px;
   }
   .wave-wrap { position: relative; }
-  canvas.wave { width: 100%; height: 74px; display: block; cursor: pointer; border-radius: 8px; background: #111111; }
+  canvas.wave { width: 100%; height: 74px; display: block; cursor: crosshair; border-radius: 8px; background: #111111; }
+  /* Тонкая вертикаль под курсором: видно, куда попадёт клик, и время в точке. */
+  .wave-hover {
+    position: absolute; top: 0; height: 74px; width: 1px; pointer-events: none;
+    background: rgba(255,255,255,.32); opacity: 0; transition: opacity .08s;
+  }
+  .wave-hover.on { opacity: 1; }
+  .wave-hover span {
+    position: absolute; top: 3px; left: 4px; white-space: nowrap;
+    font-size: 10.5px; font-variant-numeric: tabular-nums; color: #ddd;
+    background: rgba(10,12,16,.82); border: 1px solid var(--line-2);
+    border-radius: 4px; padding: 1px 4px;
+    /* the label must never eat a click meant for the wave */
+    pointer-events: none;
+  }
+  /* Легенда маркеров: одна строка, чтобы штриховые линии перестали быть загадкой. */
+  .wave-legend {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 1px 4px 6px; color: var(--muted); font-size: 10.5px;
+  }
+  .wave-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
+  .wave-legend i { display: inline-block; width: 2px; height: 12px; border-radius: 1px; }
+  .wave-legend .lg-play { background: #ff3495; }
+  .wave-legend .lg-book { background: #f59e0b; }
+  .wave-legend .lg-cut { background: repeating-linear-gradient(#4cc2ff 0 2px, transparent 2px 4px); }
+  .wave-legend .lg-hint { opacity: .8; }
   .dock-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
   .play {
     width: 38px; height: 38px; border-radius: 50%; border: 0; flex: none;
@@ -996,10 +1131,13 @@
     padding: 9px 16px; font-size: 13.5px; opacity: 0; transition: .2s; pointer-events: none; z-index: 60;
   }
   .toast.show { opacity: 1; bottom: 104px; }
-  .toast.with-action { pointer-events: auto; display: flex; align-items: center; gap: 12px; }
+  /* The toast floats over the wave, so only its button may catch the pointer:
+     the text must never turn a click on the timeline into a dead click. */
+  .toast.with-action { pointer-events: none; display: flex; align-items: center; gap: 12px; }
   .toast-action {
     background: none; border: 1px solid var(--accent); color: var(--accent); border-radius: 7px;
     font: inherit; font-size: 12.5px; padding: 3px 10px; cursor: pointer;
+    pointer-events: auto;
   }
   .toast-action:hover { background: var(--accent); color: var(--bg); }
   .search { width: 180px; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; }
@@ -1250,6 +1388,15 @@
             <div class="sheet-org" id="rec-org"></div>
           </div>
           <div class="save-state" id="save-state"></div>
+          <div class="ready-donut hidden" id="rec-ready">
+            <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+              <circle class="rd-track" cx="24" cy="24" r="19"></circle>
+              <circle class="rd-val rd-outer" id="ready-outer" cx="24" cy="24" r="19"></circle>
+              <circle class="rd-track" cx="24" cy="24" r="10.5"></circle>
+              <circle class="rd-val rd-inner" id="ready-inner" cx="24" cy="24" r="10.5"></circle>
+            </svg>
+            <span class="rd-num" id="ready-num">—</span>
+          </div>
           <div class="result-bar hidden" id="result-bar"></div>
         </div>
         <div class="sheet-body">
@@ -1300,13 +1447,17 @@
 
 <!-- dock -->
 <div class="dock hidden" id="dock">
-  <div class="wave-wrap"><canvas class="wave" id="wave"></canvas></div>
+  <div class="wave-wrap">
+    <canvas class="wave" id="wave"></canvas>
+    <div class="wave-hover" id="wave-hover"><span></span></div>
+  </div>
   <div class="dock-row">
     <button class="play" id="btn-play" data-tip="Воспроизвести / приостановить">▶</button>
     <div class="time"><b id="t-pos">00:00</b> / <span id="t-dur">00:00</span></div>
     <div class="dock-actions">
       <button class="btn" id="btn-follow" data-tip="Автопрокрутка: таймлайн следует за текущей репликой">⇣</button>
       <button class="btn" id="btn-loop" data-tip="Повтор текущей реплики (L)">↻</button>
+      <button class="btn" id="btn-cut" data-tip="Разрезать реплику под курсором (S) — точная граница по слову">✂</button>
       <select id="speed" data-tip="Скорость воспроизведения записи">
         <option value="0.5">0.5×</option>
         <option value="0.75">0.75×</option>
@@ -1316,6 +1467,12 @@
         <option value="2">2×</option>
       </select>
     </div>
+  </div>
+  <div class="wave-legend" id="wave-legend">
+    <span class="lg"><i class="lg-play"></i>курсор</span>
+    <span class="lg"><i class="lg-book"></i>закладка</span>
+    <span class="lg"><i class="lg-cut"></i>граница разреза</span>
+    <span class="lg-hint">клик — перейти · Alt+перетащить — сдвинуть границу · Ctrl+колесо — масштаб · S — разрезать здесь</span>
   </div>
   <div class="bm-list" id="bm-list"></div>
 </div>
@@ -1904,6 +2061,7 @@ function buildJobCard(rec) {
   };
   renderJobDetails(card.querySelector('.job-details'), rec);
   if (state.railExpanded.has(rec.id)) card.classList.add('expanded');
+  if (state.flashJob === rec.id) card.classList.add('just-moved');
 
   card.onclick = (e) => {
     if (e.target.closest('.job-more') || e.target.closest('.edot')) return;
@@ -1927,6 +2085,25 @@ function buildJobCard(rec) {
   };
   card.oncontextmenu = (e) => { e.preventDefault(); showJobMenu(rec, e.clientX, e.clientY); };
 
+  // Drag the card onto a project section to move the recording there. The
+  // project picker in the menu stays as the keyboard-friendly path.
+  card.draggable = true;
+  card.addEventListener('dragstart', (e) => {
+    state.dragRecId = rec.id;
+    card.classList.add('dragging');
+    try {
+      e.dataTransfer.setData('text/plain', rec.id);
+      e.dataTransfer.effectAllowed = 'move';
+    } catch (err) { /* older engines */ }
+  });
+  card.addEventListener('dragend', () => {
+    state.dragRecId = null;
+    card.classList.remove('dragging');
+    for (const el of document.querySelectorAll('.rail-section.drop-target')) {
+      el.classList.remove('drop-target');
+    }
+  });
+
   const more = card.querySelector('.job-more');
   more.onclick = (e) => {
     e.stopPropagation();
@@ -1937,32 +2114,129 @@ function buildJobCard(rec) {
 }
 
 /* Заголовок-секция проекта со сворачиванием. */
-function buildRailSection(key, label, color, records) {
+/* A project section: collapsible header, its recording cards, and a drop
+   target for drag&drop. Empty projects stay visible so a freshly created one
+   does not vanish and can receive a recording. */
+function buildRailSection(key, label, color, records, project) {
   const wrap = document.createElement('div');
-  wrap.className = 'rail-section' + (railSectionOpen(key) ? ' open' : '');
-  const head = document.createElement('button');
-  head.type = 'button';
+  // An empty project opens by itself: its "drop a recording here" hint is the
+  // only thing that explains why the section is there. Once the user collapses
+  // it, that choice is remembered.
+  const open = railSectionOpen(key) || (!records.length && !(key in state.railSections));
+  wrap.className = 'rail-section' + (open ? ' open' : '');
+  wrap.dataset.project = key;
+  const head = document.createElement('div');
   head.className = 'rail-section-head';
-  head.innerHTML = `<span class="arrow">▸</span>`
-    + (color ? `<span class="pdot" style="background:${escapeHtml(color)}"></span>` : '')
-    + `<span class="pname"></span><span class="pcount">${records.length}</span>`;
-  head.querySelector('.pname').textContent = label;
-  head.title = label;
-  head.onclick = (e) => {
-    e.preventDefault();
+  head.setAttribute('role', 'button');
+  head.tabIndex = 0;
+  const arrow = document.createElement('span');
+  arrow.className = 'arrow';
+  arrow.textContent = '▸';
+  head.appendChild(arrow);
+  if (color) {
+    const dot = document.createElement('span');
+    dot.className = 'pdot';
+    dot.style.background = color;
+    head.appendChild(dot);
+  }
+  const name = document.createElement('span');
+  name.className = 'pname';
+  name.textContent = label;
+  const count = document.createElement('span');
+  count.className = 'pcount';
+  count.textContent = String(records.length);
+  head.append(name, count);
+  const total = records.reduce((sum, rec) => sum + (rec.duration || 0), 0);
+  head.title = records.length
+    ? `${label} · записей ${records.length} · ${fmtTalk(total)}`
+    : `${label} · пусто`;
+  const toggle = () => {
     wrap.classList.toggle('open');
     state.railSections[key] = wrap.classList.contains('open');
   };
+  head.onclick = (e) => {
+    if (e.target.closest('.rail-section-more')) return;
+    toggle();
+  };
+  head.onkeydown = (e) => {
+    // The kebab is its own button: Enter/Space there must open the menu, not
+    // also fold the section.
+    if (e.target.closest('.rail-section-more')) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+  };
+  if (project) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'rail-section-more';
+    more.textContent = '⋯';
+    more.dataset.tip = 'Действия с проектом';
+    more.setAttribute('aria-haspopup', 'true');
+    more.setAttribute('aria-expanded', 'false');
+    more.onclick = (e) => {
+      e.stopPropagation();
+      showProjectMenu(more, project);
+    };
+    head.appendChild(more);
+  }
   const body = document.createElement('div');
   body.className = 'rail-section-body';
+  // Only a named project explains itself with a hint. An empty «Без проекта»
+  // stays a one-line drop target instead of a permanent dashed box.
+  if (!records.length && key) {
+    const empty = document.createElement('div');
+    empty.className = 'rail-empty';
+    empty.textContent = 'Пусто — перетащите сюда запись';
+    body.appendChild(empty);
+  }
   for (const rec of records) body.appendChild(buildJobCard(rec));
   wrap.appendChild(head);
   wrap.appendChild(body);
+
+  // Drop target: only a card dragged from another project lights it up.
+  const canDrop = () => {
+    if (!state.dragRecId) return false;
+    const rec = state.recordings.find(r => r.id === state.dragRecId);
+    return !!rec && (rec.project || '') !== key;
+  };
+  wrap.addEventListener('dragover', (e) => {
+    if (!canDrop()) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    wrap.classList.add('drop-target');
+  });
+  wrap.addEventListener('dragleave', (e) => {
+    if (!wrap.contains(e.relatedTarget)) wrap.classList.remove('drop-target');
+  });
+  wrap.addEventListener('drop', (e) => {
+    if (!canDrop()) return;
+    e.preventDefault();
+    wrap.classList.remove('drop-target');
+    const id = e.dataTransfer.getData('text/plain') || state.dragRecId;
+    const rec = state.recordings.find(r => r.id === id);
+    if (rec) moveRecordToProject(rec, key);
+  });
   return wrap;
 }
 
+/* Move one recording into a project ('' = «Без проекта») and show where it
+   landed: the destination opens and the card flashes on arrival. */
+async function moveRecordToProject(rec, projectId) {
+  const key = projectId || '';
+  if ((rec.project || '') === key) return;
+  state.dragRecId = null;
+  state.railSections[key] = true;
+  state.flashJob = rec.id;
+  if (await patchMeta(rec, { project: key })) {
+    toast(key ? `Перенесено в «${projectName(key)}»` : 'Запись убрана из проекта');
+  } else {
+    state.flashJob = null;
+  }
+}
+
 /* Group the shown records into sections: named projects first (alphabetical),
-   then any unknown project ids, then «Без проекта» last. */
+   then any unknown project ids, then «Без проекта» last. Empty projects are
+   kept when the rail is not filtered: they are drop targets and a place the
+   user just created. */
 function renderRailSections(rail, shown) {
   const byProject = new Map();
   for (const rec of shown) {
@@ -1970,20 +2244,121 @@ function renderRailSections(rail, shown) {
     if (!byProject.has(key)) byProject.set(key, []);
     byProject.get(key).push(rec);
   }
-  const named = (state.projects || []).filter(p => byProject.has(p.id));
-  for (const p of named) {
-    rail.appendChild(buildRailSection(p.id, p.name, p.color, byProject.get(p.id)));
+  // "all" is the neutral filter value; only a real filter or a search hides
+  // empty projects so the result is not buried under empty sections.
+  const filtering = (!!state.railFilter && state.railFilter !== 'all') || !!state.railQuery;
+  for (const p of state.projects || []) {
+    const records = byProject.get(p.id) || [];
+    if (!records.length && filtering) continue;
+    rail.appendChild(buildRailSection(p.id, p.name, p.color, records, p));
   }
   // records pointing at a project that no longer exists — show them plainly
   for (const [key, records] of byProject) {
     if (!key) continue;
     if ((state.projects || []).some(p => p.id === key)) continue;
-    rail.appendChild(buildRailSection(key, projectName(key), '', records));
+    rail.appendChild(buildRailSection(key, projectName(key), '', records, null));
   }
-  if (byProject.has('')) {
-    rail.appendChild(buildRailSection('', 'Без проекта', '', byProject.get('')));
+  const uncategorized = byProject.get('') || [];
+  if (!filtering || uncategorized.length) {
+    rail.appendChild(buildRailSection('', 'Без проекта', '', uncategorized, null));
   }
 }
+
+/* Same palette as organizer.PROJECT_PALETTE; the backend picks a free colour
+   on creation, this picker only lets the user override it. */
+const PROJECT_PALETTE_UI = [
+  '#60a5fa', '#f472b6', '#34d399', '#fbbf24', '#c084fc', '#fb923c',
+  '#22d3ee', '#a3e635', '#f87171', '#818cf8', '#2dd4bf', '#e879f9',
+];
+
+function closeProjectPopups() {
+  for (const id of ['project-menu', 'project-colors']) {
+    const el = document.getElementById(id);
+    if (el) el.remove();
+  }
+  for (const el of document.querySelectorAll('.rail-section-more[aria-expanded="true"]')) {
+    el.setAttribute('aria-expanded', 'false');
+  }
+}
+
+/* Project actions right where the project lives: the section header. */
+function showProjectMenu(anchor, project) {
+  const open = document.getElementById('project-menu');
+  const same = !!open && open.dataset.pid === project.id;
+  closeProjectPopups();
+  if (same) return;
+  const pop = document.createElement('div');
+  pop.id = 'project-menu';
+  pop.className = 'menu';
+  pop.style.position = 'fixed';
+  pop.dataset.pid = project.id;
+  const item = (label, fn, danger) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    if (danger) b.style.color = 'var(--danger)';
+    b.onclick = (e) => {
+      e.stopPropagation();
+      closeProjectPopups();
+      fn();
+    };
+    pop.appendChild(b);
+  };
+  item('Переименовать…', () => renameProject(project, closeModal));
+  item('Цвет…', () => showProjectColors(anchor, project));
+  item('Управление проектами…', () => manageProjects());
+  const sep = document.createElement('div');
+  sep.className = 'menu-sep';
+  pop.appendChild(sep);
+  item('Удалить…', () => deleteProject(project, closeModal), true);
+  document.body.appendChild(pop);
+  placePopup(pop, anchor);
+  anchor.setAttribute('aria-expanded', 'true');
+}
+
+function showProjectColors(anchor, project) {
+  closeProjectPopups();
+  const pop = document.createElement('div');
+  pop.id = 'project-colors';
+  pop.className = 'menu';
+  pop.style.position = 'fixed';
+  pop.dataset.pid = project.id;
+  const grid = document.createElement('div');
+  grid.className = 'pj-colors';
+  for (const color of PROJECT_PALETTE_UI) {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.style.background = color;
+    swatch.dataset.tip = color;
+    if ((project.color || '').toLowerCase() === color) swatch.classList.add('on');
+    swatch.onclick = async (e) => {
+      e.stopPropagation();
+      closeProjectPopups();
+      try {
+        await apiProjects('PATCH', '/api/projects/' + encodeURIComponent(project.id), { color });
+        await loadProjects();
+        loadRail();
+        toast('Цвет проекта обновлён');
+      } catch (err) {
+        toast('Не удалось сменить цвет: ' + err.message);
+      }
+    };
+    grid.appendChild(swatch);
+  }
+  pop.appendChild(grid);
+  document.body.appendChild(pop);
+  placePopup(pop, anchor);
+  anchor.setAttribute('aria-expanded', 'true');
+}
+
+document.addEventListener('mousedown', (e) => {
+  if (!document.getElementById('project-menu') && !document.getElementById('project-colors')) return;
+  if (e.target.closest('#project-menu, #project-colors, .rail-section-more')) return;
+  closeProjectPopups();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeProjectPopups();
+});
 
 async function loadRail() {
   const data = await (await fetch('/api/recordings')).json();
@@ -2035,6 +2410,7 @@ async function loadRail() {
   }
   rail.innerHTML = '';
   renderRailSections(rail, shown);
+  state.flashJob = null;   // one-shot: later polls must not flash again
   if (!state.recordings.length) {
     rail.innerHTML = '<div class="empty" style="padding:20px 10px;font-size:13px">Пока пусто</div>';
   } else if (!shown.length) {
@@ -2575,6 +2951,7 @@ async function openRecording(id) {
   state.peaks = (await (await fetch('/api/recordings/' + id + '/peaks')).json()).peaks || [];
   state.activeId = null;
   state.view = null;  // every recording opens fully zoomed out
+  clearTimeout(state.splitMarkTimer);
   state.splitMark = null;  // a split boundary belongs to the record we leave
   state.filterSpeaker = null;
   state.searchCursor = null;
@@ -2630,6 +3007,14 @@ async function openRecording(id) {
   for (const b of bits) {
     const s = document.createElement('span');
     s.textContent = b;
+    sub.appendChild(s);
+  }
+  // No word clock anywhere: boundaries and splits are character-share guesses.
+  // Say it once in the header instead of pretending the timings are exact.
+  if (rec.status === 'done' && rec.segments.length && !rec.segments.some((s) => hasWordClock(s))) {
+    const s = document.createElement('span');
+    s.textContent = 'тайминги ≈';
+    s.dataset.tip = 'В записи нет словных таймкодов: границы реплик и разрезы считаются по доле текста. Проверяйте границы на волне.';
     sub.appendChild(s);
   }
   // «узнал X из Y»: сколько спикеров уже носят имя. Обновляется на месте при
@@ -2844,6 +3229,7 @@ function setBackgroundLabel(id, isBg) {
   }
   markDirty();
   sortChips();
+  state.movedSpeaker = id;   // the card visibly changes lanes
   renderChips();
   renderSegments();
   renderBookmarks();
@@ -2934,6 +3320,70 @@ function fmtTalk(seconds) {
     : `${m}:${String(r).padStart(2, '0')}`;
 }
 
+/* One scrolling lane of the speaker board. The head sticks to the top of the
+   lane so the count stays visible while the cards scroll under it. */
+function makeSpkColumn(kind, label, count) {
+  const col = document.createElement('div');
+  col.className = 'spk-col ' + kind;
+  const head = document.createElement('div');
+  head.className = 'spk-col-head';
+  const name = document.createElement('span');
+  name.textContent = label;
+  const badge = document.createElement('span');
+  badge.className = 'n';
+  badge.textContent = String(count);
+  head.append(name, badge);
+  col.appendChild(head);
+  return col;
+}
+
+/* Readiness rings in the record header. The outer ring counts transcript rows
+   that are resolved (the speaker has a name, or was deliberately marked as
+   background); the inner ring counts people with a name. Both are an honest
+   estimate of "how much is left to review", not a model confidence score. */
+function renderReadyDonut() {
+  const box = $('rec-ready');
+  if (!box) return;
+  const rec = state.current;
+  if (!rec || rec.status !== 'done' || !rec.segments || !rec.segments.length) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  const bg = backgroundIds();
+  const total = rec.segments.length;
+  let resolved = 0;
+  for (const seg of rec.segments) {
+    if ((state.names[seg.speaker] || '').trim() || bg.has(seg.speaker)) resolved++;
+  }
+  const main = state.speakers.filter((id) => !bg.has(id));
+  const named = main.filter((id) => (state.names[id] || '').trim()).length;
+  const outer = total ? resolved / total : 0;
+  // No people left to name (every voice was sent to the background) means the
+  // inner ring has nothing to ask for; an empty ring would read as unfinished.
+  const inner = main.length ? named / main.length : 1;
+  const R_OUT = 19, R_IN = 10.5;
+  const setRing = (el, radius, value) => {
+    if (!el) return;
+    const c = 2 * Math.PI * radius;
+    el.style.strokeDasharray = String(c);
+    el.style.strokeDashoffset = String(c * (1 - Math.max(0, Math.min(1, value))));
+  };
+  setRing($('ready-outer'), R_OUT, outer);
+  setRing($('ready-inner'), R_IN, inner);
+  const pct = Math.round(outer * 100);
+  const num = $('ready-num');
+  if (num) num.textContent = `${pct}%`;
+  box.classList.toggle('all-done', outer >= 0.999 && inner >= 0.999);
+  const voicesLine = main.length
+    ? `Голоса с именем: ${named} из ${main.length} — ${Math.round(inner * 100)}%.`
+    : 'Все голоса отнесены к фону — называть некого.';
+  box.dataset.tip = 'Готовность разбора\n' +
+    `Реплики с известным голосом (назван или фон): ${resolved} из ${total} — ${pct}%.\n` +
+    voicesLine + '\n' +
+    'Внешнее кольцо — реплики, внутреннее — голоса.';
+}
+
 function renderChips() {
   const box = $('speakers-panel');
   if (!box) return;
@@ -2945,6 +3395,7 @@ function renderChips() {
   const counts = speakerCounts();
   if (!speakers.length) {
     title.textContent = 'Спикеры записи';
+    renderReadyDonut();
     return;
   }
 
@@ -2971,10 +3422,39 @@ function renderChips() {
   // longest bar = the busiest speaker; shorter bars are relative to it
   const maxCount = Math.max(1, ...speakers.map((id) => counts[id] || 0));
 
-  if (bgList.length && mainIds.length) appendBgSep(box);
+  // Two lanes: a speaker needs a human decision until it has a name (typed,
+  // accepted from the voice library, or sent to the background on purpose).
+  // Typing a name moves the card to "Готово" on the next render.
+  const reviewIds = mainIds.filter((id) => !(state.names[id] || '').trim());
+  const doneIds = mainIds.filter((id) => !!(state.names[id] || '').trim());
+  const summary = document.createElement('span');
+  summary.className = 'spk-summary';
+  summary.textContent = `готово ${doneIds.length} из ${mainIds.length}`;
+  title.appendChild(summary);
+  const board = document.createElement('div');
+  board.className = 'spk-board';
+  const reviewCol = makeSpkColumn('review', 'Требуют разбора', reviewIds.length);
+  const doneCol = makeSpkColumn('done', 'Готово', doneIds.length);
+  board.append(reviewCol, doneCol);
+  box.appendChild(board);
+  if (!reviewIds.length) {
+    const empty = document.createElement('div');
+    empty.className = 'spk-empty';
+    empty.textContent = 'Все голоса названы — проверять нечего.';
+    reviewCol.appendChild(empty);
+  }
+  if (!doneIds.length && !bgList.length) {
+    const empty = document.createElement('div');
+    empty.className = 'spk-empty';
+    empty.textContent = 'Пока пусто: назовите голос слева — карточка переедет сюда.';
+    doneCol.appendChild(empty);
+  }
+  const colFor = (id) => ((state.names[id] || '').trim() ? doneCol : reviewCol);
+
   for (const id of mainIds) {
     const chip = document.createElement('span');
-    chip.className = 'chip';
+    chip.className = 'chip ' + (colFor(id) === doneCol ? 'is-done' : 'need-review');
+    if (state.movedSpeaker === id) chip.classList.add('just-moved');
     chip.dataset.speaker = id;
     // верхняя строка: квадратик, имя, счётчик и кнопки; полоска — строкой ниже
     const row = document.createElement('div');
@@ -3002,6 +3482,7 @@ function renderChips() {
       state.names[id] = input.value.trim();
       markDirty();
       sortChips();
+      state.movedSpeaker = id;     // flash the card as it changes lanes
       renderChips();
       renderSegments();
       renderBookmarks();
@@ -3034,6 +3515,7 @@ function renderChips() {
         if (!state.keep.includes(id)) state.keep.push(id);
         markDirty();
         sortChips();
+        state.movedSpeaker = id;
         renderChips();
         renderSegments();
         renderBookmarks();
@@ -3125,17 +3607,35 @@ function renderChips() {
     moreBtn.dataset.tip = 'Ещё действия';
     moreBtn.onclick = (e) => { e.stopPropagation(); showChipMenu(moreBtn, id, speakers); };
     row.appendChild(moreBtn);
-    box.appendChild(chip);
+    // Explicit state on the card: "named" and "recognised but unchecked" must
+    // not look the same until a human confirms it.
+    const stateEl = document.createElement('div');
+    stateEl.className = 'spk-state';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    const label = document.createElement('span');
+    const namedNow = (state.names[id] || '').trim();
+    if (namedNow) label.textContent = 'готово';
+    else if (matchInfo && matchInfo.assigned_name) {
+      label.textContent = `узнан ${Math.round((matchInfo.confidence || 0) * 100)}% — проверьте`;
+    } else label.textContent = 'без имени';
+    stateEl.append(dot, label);
+    chip.appendChild(stateEl);
+    colFor(id).appendChild(chip);
   }
 
-  // строка управления группой «Фон» + её содержимое, когда она раскрыта
+  // строка управления группой «Фон» + её содержимое, когда она раскрыта.
+  // Фон — осознанное решение, поэтому он живёт в колонке «Готово».
   if (bgList.length) {
-    appendBgHeader(box, bgList.length);
+    appendBgSep(doneCol);
+    appendBgHeader(doneCol, bgList.length);
     if (!state.bgClosed) {
-      for (const id of bgList) appendBgRow(box, id, counts, nameCounts, maxCount);
+      for (const id of bgList) appendBgRow(doneCol, id, counts, nameCounts, maxCount);
     }
   }
 
+  state.movedSpeaker = null;
+  renderReadyDonut();
   renderResultBar();
   refreshKnownSpeakers();
 }
@@ -4523,10 +5023,21 @@ function renderSegments() {
       text.classList.remove('editing');
       box.classList.remove('has-editing');
       const clean = text.innerText.trim();
+      const oldText = state.editText;
+      const oldWords = state.editWords;
+      const oldStart = state.editStart;
+      const oldEnd = state.editEnd;
       // seg.text already holds the typed value (oninput wrote it), so compare
       // against the text captured before the edit, not against seg.text.
       seg.text = clean;
-      if (clean !== state.editText) {
+      if (clean !== oldText) {
+        // keep the timing of the words that survived the edit, so the next
+        // split still lands on a real word boundary
+        if (oldWords && oldWords.length) {
+          const remapped = remapWordClock(oldWords, oldText, clean, oldStart, oldEnd);
+          if (remapped) seg.words = remapped;
+          else delete seg.words;   // rewritten too far: no fake clock
+        }
         text.textContent = clean;
         commitEditSnapshot();        // one undo step for this edit (see beginEditSnapshot)
       } else {
@@ -5043,7 +5554,7 @@ function moveSegment(dir) {
   const seg = list[index];
   setActiveSegmentId(seg.id);
   const row = document.querySelector(`.seg[data-id="${seg.id}"]`);
-  if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (row) row.scrollIntoView({ block: 'nearest', behavior: 'auto' });
   seek(seg.start);
 }
 
@@ -5086,7 +5597,7 @@ function jumpToNextMatch() {
   state.searchCursor = next.id;
   const row = document.querySelector(`.seg[data-id="${next.id}"]`);
   if (row) {
-    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.scrollIntoView({ block: 'center', behavior: 'auto' });
     row.classList.add('hit');
     seek(next.start);
   }
@@ -5249,13 +5760,22 @@ function snapshot() {
 function beginEditSnapshot(seg) {
   state.editSnapshot = snapshotString();
   state.editText = seg ? seg.text : null;   // the text as it was before editing
+  // the word clock as it was before editing: blur remaps it onto the new text
+  // instead of throwing every timing away on the first typed character
+  state.editWords = seg && Array.isArray(seg.words) && seg.words.length
+    ? seg.words.map((w) => ({ text: w.text, start: w.start, end: w.end }))
+    : null;
+  state.editStart = seg ? seg.start : 0;
+  state.editEnd = seg ? seg.end : 0;
 }
 function commitEditSnapshot() {
   pushUndo(state.editSnapshot);
   state.editSnapshot = null;
+  state.editWords = null;
 }
 function dropEditSnapshot() {
   state.editSnapshot = null;
+  state.editWords = null;
 }
 // Apply a saved snapshot to the editor (shared by undo and redo).
 function restoreSnapshot(snap) {
@@ -5307,6 +5827,77 @@ function hasWordClock(seg) {
   if (!seg || !Array.isArray(seg.words) || !seg.words.length) return false;
   const spelled = seg.words.map((w) => (w && w.text) || '').join(' ');
   return normalizeSpaces(spelled) === normalizeSpaces(seg.text);
+}
+/* A text edit used to throw the whole word clock away, so the next split fell
+   back to a character-share guess and the error piled up along a long record.
+   Keep the timing of every token that survived the edit; tokens that were
+   inserted (or replaced) get an even slice of the gap between their matched
+   neighbours. Returns null when too little survives to trust the result. */
+function remapWordClock(oldWords, oldText, newText, spanStart, spanEnd) {
+  if (!Array.isArray(oldWords) || !oldWords.length) return null;
+  const tokens = String(newText || '').split(/\s+/).filter(Boolean);
+  if (!tokens.length) return null;
+  const key = (s) => String(s || '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const oldKeys = oldWords.map((w) => key(w.text));
+  const newKeys = tokens.map(key);
+  const n = oldKeys.length, m = newKeys.length;
+  // longest common subsequence over word keys: segments hold tens of words
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = oldKeys[i] && oldKeys[i] === newKeys[j]
+        ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const match = new Array(m).fill(-1);
+  let i = 0, j = 0, matched = 0;
+  while (i < n && j < m) {
+    if (oldKeys[i] && oldKeys[i] === newKeys[j]) {
+      match[j] = i; matched++; i++; j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+  // a rewrite that keeps a third of the words is still useful; less is not
+  if (!matched || matched / m < 0.34) return null;
+
+  const words = new Array(m);
+  for (let q = 0; q < m; q++) {
+    if (match[q] < 0) continue;
+    const src = oldWords[match[q]];
+    words[q] = { text: tokens[q], start: Number(src.start) || 0, end: Number(src.end) || 0 };
+  }
+  // fill unmatched runs between matched anchors
+  let q = 0;
+  while (q < m) {
+    if (words[q]) { q++; continue; }
+    let k = q;
+    while (k < m && !words[k]) k++;
+    const prev = q > 0 ? words[q - 1] : null;
+    const next = k < m ? words[k] : null;
+    const lo = prev ? prev.end : (Number(spanStart) || 0);
+    const hi = next ? next.start : (Number(spanEnd) || lo + 0.5);
+    const run = k - q;
+    const totalChars = tokens.slice(q, k).reduce((s, t) => s + Math.max(1, t.length), 0) || 1;
+    const gap = Math.max(0.05, hi - lo);
+    let cursor = lo;
+    for (let r = 0; r < run; r++) {
+      const share = Math.max(1, tokens[q + r].length) / totalChars;
+      let end = cursor + gap * share;
+      if (r === run - 1) end = Math.max(cursor + 0.01, hi);
+      words[q + r] = { text: tokens[q + r], start: cursor, end };
+      cursor = end;
+    }
+    q = k;
+  }
+  // keep the array monotonic even if the old timings overlapped slightly
+  for (let r = 1; r < words.length; r++) {
+    const prev = words[r - 1], cur = words[r];
+    if (cur.start < prev.start) cur.start = prev.start;
+    if (cur.start < prev.end) cur.start = prev.end;
+    if (cur.end < cur.start) cur.end = cur.start;
+  }
+  return words;
 }
 function lettersOf(text) {
   return String(text || '').replace(/\s+/g, '').length;
@@ -5440,7 +6031,8 @@ function splitSegment(seg, textEl) {
   state.splitMark = { head: seg.id, tail: tailId, time: cutSec };
   state.caret = {};
   markDirty(); renderSegments(); drawWave();
-  if (wordIdx < 0) toast('Граница по доле текста — подтяните её на волне мышью');
+  armSplitMarkTimer();
+  if (wordIdx < 0) toast('Граница по доле текста ≈ — потяните синий язычок над волной, текст переедет вместе с границей');
 }
 
 /* Nearest word boundary for a caret offset strictly inside the text: the
@@ -5500,6 +6092,30 @@ function splitSegmentAtTime(seg, t) {
   if (idx < 0) return null;
   state.current.segments.splice(idx + 1, 0, tail);
   return tail;
+}
+
+/* Split from the wave, at the playhead. The caret split needs the user inside
+   the text; this one works on the timeline and, with word clocks, lands exactly
+   on the word the playhead points at instead of a character-share guess. */
+function splitAtPlayhead() {
+  if (!state.current) return;
+  const t = audio.currentTime || 0;
+  const seg = segmentAtTime(t);
+  if (!seg) return toast('Курсор вне реплики — кликните по волне внутри реплики');
+  if (!canSplitAtTime(seg, t)) return toast('Здесь нет границы слова — сдвиньте курсор');
+  snapshot();
+  const tail = splitSegmentAtTime(seg, t);
+  if (!tail) {
+    state.undo.pop();   // nothing changed, drop the empty undo step
+    return toast('Не удалось разрезать здесь');
+  }
+  state.splitMark = { head: seg.id, tail: tail.id, time: tail.start };
+  state.caret = {};
+  markDirty();
+  renderSegments();
+  renderBookmarks();
+  drawWave();
+  armSplitMarkTimer();
 }
 
 /* Highlight the word under the playhead (karaoke). Only rows rendered with
@@ -5767,13 +6383,20 @@ function drawWave() {
     }
   }
 
-  // bookmarks
+  // bookmarks: solid amber line with a small pennant, so it reads as a place
+  // marker and not as one of the dashed drag handles
   if (state.current) {
+    ctx.save();
     ctx.fillStyle = '#f59e0b';
     for (const seg of state.current.segments.filter(s => s.bookmark)) {
       if (seg.end <= vs || seg.start >= ve) continue;
-      ctx.fillRect(X(seg.start), 0, 2, h);
+      const x = X(seg.start);
+      ctx.fillRect(x, 0, 2, h);
+      ctx.beginPath();
+      ctx.moveTo(x + 2, 0); ctx.lineTo(x + 14, 4); ctx.lineTo(x + 2, 8);
+      ctx.closePath(); ctx.fill();
     }
+    ctx.restore();
   }
 
   // Shift+drag range: a translucent band with solid edges, so the user sees
@@ -5794,13 +6417,16 @@ function drawWave() {
 
   // boundary of the last split: a dashed handle the user can drag. On records
   // without word timings this guess can be seconds off, so it must be visible
-  // and grabbable right where it landed.
+  // and grabbable right where it landed. The label says what the line is; the
+  // grip is only the top 16 px, so a click lower on the wave still seeks.
   if (state.splitMark) {
     if (!splitMarkPair()) {
       state.splitMark = null;   // undo or a merge removed those rows
     } else {
+      const pair = splitMarkPair();
+      const approx = !hasWordClock(pair.head) || !hasWordClock(pair.tail);
       const x = X(state.splitMark.time);
-      if (x >= -8 && x <= w + 8) {
+      if (x >= -40 && x <= w + 40) {
         ctx.save();
         ctx.strokeStyle = '#4cc2ff';
         ctx.lineWidth = 2;
@@ -5811,15 +6437,27 @@ function drawWave() {
         ctx.beginPath();
         ctx.moveTo(x - 7, 0); ctx.lineTo(x + 7, 0); ctx.lineTo(x, 9);
         ctx.closePath(); ctx.fill();
+        const label = approx ? 'разрез ≈' : 'разрез';
+        ctx.font = '10px system-ui, -apple-system, Segoe UI, sans-serif';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(label).width;
+        let lx = x + 9;
+        if (lx + tw + 8 > w) lx = x - tw - 9;
+        ctx.fillStyle = 'rgba(10,12,16,.80)';
+        ctx.fillRect(lx - 3, 11, tw + 6, 14);
+        ctx.fillStyle = '#7fd7ff';
+        ctx.fillText(label, lx, 18);
         ctx.restore();
       }
     }
   }
 
-  // any other boundary, while being dragged: orange dashed handle
+  // any other boundary, while being dragged: amber dashed handle with a label
   if (state.boundaryMark) {
+    const pair = boundaryPair();
+    const approx = pair ? (!hasWordClock(pair.head) || !hasWordClock(pair.tail)) : true;
     const x = X(state.boundaryMark.time);
-    if (x >= -8 && x <= w + 8) {
+    if (x >= -40 && x <= w + 40) {
       ctx.save();
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 2;
@@ -5830,16 +6468,30 @@ function drawWave() {
       ctx.beginPath();
       ctx.moveTo(x - 7, 0); ctx.lineTo(x + 7, 0); ctx.lineTo(x, 9);
       ctx.closePath(); ctx.fill();
+      const label = approx ? 'граница ≈' : 'граница';
+      ctx.font = '10px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(label).width;
+      let lx = x + 9;
+      if (lx + tw + 8 > w) lx = x - tw - 9;
+      ctx.fillStyle = 'rgba(10,12,16,.80)';
+      ctx.fillRect(lx - 3, 11, tw + 6, 14);
+      ctx.fillStyle = '#ffd18a';
+      ctx.fillText(label, lx, 18);
       ctx.restore();
     }
   }
 
-  // playhead (only while it is inside the window)
+  // playhead (only while it is inside the window): magenta line + a cap, so it
+  // is never confused with the blue split line or the amber bookmark
   if (audio.currentTime) {
     const x = X(audio.currentTime);
     if (x >= 0 && x <= w) {
       ctx.fillStyle = '#ff3495';
       ctx.fillRect(x, 0, 2, h);
+      ctx.beginPath();
+      ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 7);
+      ctx.closePath(); ctx.fill();
     }
   }
 }
@@ -5861,7 +6513,10 @@ $('wave').onclick = (e) => {
   const span = ve - vs;
   const t = vs + ((e.clientX - rect.left) / rect.width) * span;
   const perPx = span / Math.max(1, rect.width);
-  const tolerance = Math.max(0.75, perPx * 6);   // 6 px, but never under 0.75 s
+  // A click must land where it was aimed. Snapping to a turn boundary is only
+  // a convenience for a click that is really on the line: 6 px at full zoom is
+  // a dozen seconds on an hour-long take, which made seeks feel random.
+  const tolerance = Math.min(0.4, Math.max(0.15, perPx * 4));
   let target = t;
   if (state.current) {
     let bestDist = Infinity, bestEdge = t;
@@ -5920,14 +6575,34 @@ function splitMarkTimeAt(clientX) {
   const [vs, ve] = viewWindow();
   return vs + ((clientX - rect.left) / Math.max(1, rect.width)) * (ve - vs);
 }
+/* The handle is a correction tool for the split just made, not a permanent
+   ruler: hide it after a pause so the wave stays readable. */
+function armSplitMarkTimer() {
+  clearTimeout(state.splitMarkTimer);
+  state.splitMarkTimer = setTimeout(() => {
+    if (splitDrag.active) return;
+    clearSplitMark();
+  }, 15000);
+}
 function moveSplitMark(t) {
   const pair = splitMarkPair();
   if (!pair) { clearSplitMark(); return; }
-  pair.mark.time = Math.min(pair.tail.end - 0.05,
-    Math.max(pair.head.start + 0.05, t));
+  let time = Math.min(pair.tail.end - 0.05, Math.max(pair.head.start + 0.05, t));
+  // with word clocks the boundary only makes sense on a word start
+  if (hasWordClock(pair.head) && hasWordClock(pair.tail)) {
+    const all = pair.head.words.concat(pair.tail.words);
+    let best = -1, bestDist = Infinity;
+    for (let i = 1; i < all.length; i++) {
+      const d = Math.abs(all[i].start - time);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    if (best > 0) time = all[best].start;
+  }
+  pair.mark.time = time;
   drawWave();
 }
 function clearSplitMark() {
+  clearTimeout(state.splitMarkTimer);
   if (!state.splitMark) return;
   state.splitMark = null;
   drawWave();
@@ -5937,11 +6612,51 @@ function commitSplitMark() {
   if (!pair) { clearSplitMark(); return; }
   const { head, tail, mark } = pair;
   if (Math.abs(head.end - mark.time) < 0.004 && Math.abs(tail.start - mark.time) < 0.004) return;
+  snapshot();
+  let redistributed = false;
+  if (hasWordClock(head) && hasWordClock(tail)) {
+    const all = head.words.concat(tail.words);
+    let idx = all.findIndex((w) => w.start >= mark.time - 0.001);
+    if (idx <= 0 || idx >= all.length) {
+      // no word starts exactly here: take the nearest boundary instead
+      let best = -1, bestDist = Infinity;
+      for (let i = 1; i < all.length; i++) {
+        const d = Math.abs(all[i].start - mark.time);
+        if (d < bestDist) { bestDist = d; best = i; }
+      }
+      idx = best;
+    }
+    if (idx > 0 && idx < all.length) {
+      head.words = all.slice(0, idx);
+      tail.words = all.slice(idx);
+      head.text = head.words.map((w) => w.text).join(' ');
+      tail.text = tail.words.map((w) => w.text).join(' ');
+      redistributed = true;
+    }
+  }
+  if (!redistributed) {
+    // No word clock: move the text split to the new time by character share.
+    // Both halves came from one segment, so the text stays continuous.
+    const full = (head.text + ' ' + tail.text).trim();
+    const ratio = (mark.time - head.start) / Math.max(1e-6, tail.end - head.start);
+    const rough = Math.round(full.length * ratio);
+    const cut = snapCutToWord(full, Math.max(1, Math.min(full.length - 1, rough)));
+    const headText = full.slice(0, cut).trim();
+    const tailText = full.slice(cut).trim();
+    if (headText && tailText) {
+      head.text = headText;
+      tail.text = tailText;
+      delete head.words;
+      delete tail.words;
+      redistributed = true;
+    }
+  }
   head.end = mark.time;
   tail.start = mark.time;
   markDirty();
   renderSegments();   // the time column must show the corrected boundary
   drawWave();
+  armSplitMarkTimer();
 }
 
 /* ------------------------------------------- любая граница между репликами */
@@ -5954,14 +6669,18 @@ function boundaryAt(clientX) {
   const [vs, ve] = viewWindow();
   const span = ve - vs;
   const list = state.current.segments;
+  // On the whole-recording view a dozen boundaries fit inside the 7 px window,
+  // and "the first one" is not the one under the pointer. Take the nearest.
+  let best = null, bestDist = Infinity;
   for (let i = 1; i < list.length; i++) {
     const head = list[i - 1], tail = list[i];
     const time = tail.start;
     if (time < vs - 1 || time > ve + 1) continue;
     const x = rect.left + ((time - vs) / Math.max(1e-6, span)) * rect.width;
-    if (Math.abs(clientX - x) <= 7) return { head, tail, time };
+    const d = Math.abs(clientX - x);
+    if (d <= 7 && d < bestDist) { bestDist = d; best = { head, tail, time }; }
   }
-  return null;
+  return best;
 }
 function boundaryPair() {
   const mark = state.boundaryMark;
@@ -6031,8 +6750,17 @@ const splitDrag = { active: false };
 const boundaryDrag = { active: false };
 const rangeDrag = { active: false, start: 0 };
 let splitClickGuard = false;
+/* A drag ends with a click event too. Suppress only that one: the timer keeps
+   a drag that ended outside the canvas from eating a later, real click. */
+function suppressNextClick() {
+  splitClickGuard = true;
+  setTimeout(() => { splitClickGuard = false; }, 400);
+}
 $('wave').addEventListener('mousedown', (e) => {
-  if (splitMarkNear(e.clientX)) {
+  if (e.button !== 0) return;
+  hideWaveHover();
+  if (splitGripAt(e)) {
+    clearTimeout(state.splitMarkTimer);   // do not vanish mid-drag
     splitDrag.active = true;
     e.preventDefault();   // no text selection while pulling the handle
     return;
@@ -6046,7 +6774,9 @@ $('wave').addEventListener('mousedown', (e) => {
     drawWave();
     return;
   }
-  const near = boundaryAt(e.clientX);
+  // Moving a boundary is an explicit gesture (Alt), not something a plain
+  // click near a border triggers by accident.
+  const near = e.altKey ? boundaryAt(e.clientX) : null;
   if (near) {
     boundaryDrag.active = true;
     state.boundaryMark = { head: near.head.id, tail: near.tail.id, time: near.time, wordIdx: -1 };
@@ -6058,13 +6788,44 @@ $('wave').addEventListener('mousedown', (e) => {
   waveDrag.x = e.clientX;
   [waveDrag.vs, waveDrag.ve] = viewWindow();
 });
+/* Where a click at this x lands, in seconds. */
+function waveTimeAt(clientX) {
+  const rect = $('wave').getBoundingClientRect();
+  const [vs, ve] = viewWindow();
+  return vs + ((clientX - rect.left) / Math.max(1, rect.width)) * (ve - vs);
+}
+function hideWaveHover() {
+  const el = $('wave-hover');
+  if (el) el.classList.remove('on');
+}
+function updateWaveHover(e) {
+  const el = $('wave-hover');
+  if (!el) return;
+  const rect = $('wave').getBoundingClientRect();
+  el.style.left = Math.max(0, Math.min(rect.width, e.clientX - rect.left)) + 'px';
+  el.querySelector('span').textContent = fmt(Math.max(0, waveTimeAt(e.clientX)));
+  el.classList.add('on');
+}
+/* The split handle is grabbable only by its top tab; everywhere else a click
+   on the wave must seek (that was the "click does nothing" complaint). */
+function splitGripAt(e) {
+  if (!splitMarkNear(e.clientX)) return false;
+  const rect = $('wave').getBoundingClientRect();
+  return e.clientY - rect.top <= 16;
+}
 $('wave').addEventListener('mousemove', (e) => {
-  if (splitDrag.active || boundaryDrag.active || rangeDrag.active || waveDrag.active) return;
-  $('wave').style.cursor = (splitMarkNear(e.clientX) || boundaryAt(e.clientX)) ? 'ew-resize' : '';
+  if (splitDrag.active || boundaryDrag.active || rangeDrag.active || waveDrag.active) {
+    hideWaveHover();
+    return;
+  }
+  updateWaveHover(e);
+  $('wave').style.cursor =
+    (splitGripAt(e) || (e.altKey && boundaryAt(e.clientX))) ? 'ew-resize' : '';
 });
 /* Leaving the canvas with the pointer over the handle must not keep the
    resize cursor: hand the wave back to its normal click-to-seek look. */
 $('wave').addEventListener('mouseleave', () => {
+  hideWaveHover();
   if (splitDrag.active || boundaryDrag.active || rangeDrag.active || waveDrag.active) return;
   $('wave').style.cursor = '';
 });
@@ -6088,26 +6849,30 @@ window.addEventListener('mousemove', (e) => {
   if (waveDrag.moved) setView(waveDrag.vs - shift, waveDrag.ve - shift);
 });
 window.addEventListener('mouseup', () => {
+  const panned = waveDrag.active && waveDrag.moved;
   waveDrag.active = false;
   if (splitDrag.active) {
     splitDrag.active = false;
     $('wave').style.cursor = '';
     commitSplitMark();
-    splitClickGuard = true;   // the release must not also seek
+    suppressNextClick();   // the release must not also seek
   }
   if (boundaryDrag.active) {
     boundaryDrag.active = false;
     $('wave').style.cursor = '';
     commitBoundaryMark();
-    splitClickGuard = true;
+    suppressNextClick();
   }
   if (rangeDrag.active) {
     rangeDrag.active = false;
     if (state.rangeSel && state.rangeSel.end - state.rangeSel.start < 0.15) state.rangeSel = null;
     renderRangeBar();
     drawWave();
-    splitClickGuard = true;
+    suppressNextClick();
   }
+  // A pan is not a seek: without this the click that follows a drag moved the
+  // playhead to wherever the drag ended.
+  if (panned) suppressNextClick();
 });
 $('wave').addEventListener('dblclick', () => {
   state.view = null;
@@ -6221,6 +6986,7 @@ function togglePlayback() {
   }
 }
 $('btn-play').onclick = togglePlayback;
+$('btn-cut').onclick = splitAtPlayhead;
 audio.onended = () => {
   if (state.loop) {
     audio.currentTime = state.loop.start;
@@ -6253,7 +7019,7 @@ function highlightActiveSegment() {
   setActiveSegmentId(active ? active.id : (hold ? hold.id : null), !active && !!hold);
   if (state.follow && active) {
     const row = document.querySelector(`.seg[data-id="${active.id}"]`);
-    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'auto' });
     // zoomed in: keep the playhead inside the visible window
     const [vs, ve] = viewWindow();
     if (audio.currentTime < vs || audio.currentTime >= ve) {
@@ -7760,7 +8526,7 @@ async function manageProjects() {
     row.querySelector('[data-act="delete"]').onclick = () => deleteProject(proj);
   }
 }
-function renameProject(proj) {
+function renameProject(proj, after) {
   showModal(`
     <h3>Переименовать проект</h3>
     <input id="rp-name" type="text" value="${escapeHtml(proj.name)}" style="width:100%;margin-top:10px">
@@ -7770,6 +8536,7 @@ function renameProject(proj) {
     </div>`);
   const input = $('rp-name');
   input.focus(); input.select();
+  const done = () => (after ? after() : manageProjects());
   $('rp-ok').onclick = async () => {
     const name = input.value.trim();
     if (!name) { toast('Введите название'); return; }
@@ -7777,12 +8544,12 @@ function renameProject(proj) {
       await apiProjects('PATCH', '/api/projects/' + encodeURIComponent(proj.id), { name });
       await loadProjects();
       loadRail();
-      manageProjects();
+      done();
     } catch (err) { toast('Не удалось переименовать: ' + err.message); }
   };
-  $('rp-cancel').onclick = () => manageProjects();
+  $('rp-cancel').onclick = done;
 }
-function deleteProject(proj) {
+function deleteProject(proj, after) {
   showModal(`
     <h3>Удалить проект</h3>
     <p class="hint">Проект «${escapeHtml(proj.name)}» будет удалён. Что сделать с его записями?</p>
@@ -7795,6 +8562,7 @@ function deleteProject(proj) {
     <div class="row" style="justify-content:flex-end">
       <button class="btn" id="dp-cancel">Отмена</button>
     </div>`);
+  const done = () => (after ? after() : manageProjects());
   const del = async (moveTo) => {
     try {
       const q = moveTo ? ('?move_to=' + encodeURIComponent(moveTo)) : '';
@@ -7803,14 +8571,14 @@ function deleteProject(proj) {
       await loadProjects();
       loadRail();
       toast(`Проект удалён, ${verb}`);
-      manageProjects();
+      done();
     } catch (err) { toast('Не удалось удалить: ' + err.message); }
   };
   $('dp-none').onclick = () => del('');
   for (const b of document.querySelectorAll('#modal-body [data-move]')) {
     b.onclick = () => del(b.dataset.move);
   }
-  $('dp-cancel').onclick = () => manageProjects();
+  $('dp-cancel').onclick = done;
 }
 
 /* Кнопка создания проекта в шапке рейла. */
@@ -8945,6 +9713,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === '0') { e.preventDefault(); sendTargetToBackground(); return; }
     if (e.key === 'n' || e.key === 'N') { e.preventDefault(); newSpeakerForTarget(); return; }
     if (e.key === 'l' || e.key === 'L') { e.preventDefault(); toggleLoop(); return; }
+    if (e.key === 's' || e.key === 'S') { e.preventDefault(); splitAtPlayhead(); return; }
   }
 
   if (e.key === ' ') { e.preventDefault(); $('btn-play').click(); }
