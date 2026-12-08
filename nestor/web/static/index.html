@@ -3435,7 +3435,9 @@ function renderChips() {
   board.className = 'spk-board';
   const reviewCol = makeSpkColumn('review', 'Требуют разбора', reviewIds.length);
   const doneCol = makeSpkColumn('done', 'Готово', doneIds.length);
-  board.append(reviewCol, doneCol);
+  // Ready voices come first: the board reads left-to-right as progress, and
+  // the short "what is left" lane sits on the outer edge next to the text.
+  board.append(doneCol, reviewCol);
   box.appendChild(board);
   if (!reviewIds.length) {
     const empty = document.createElement('div');
@@ -3446,7 +3448,7 @@ function renderChips() {
   if (!doneIds.length && !bgList.length) {
     const empty = document.createElement('div');
     empty.className = 'spk-empty';
-    empty.textContent = 'Пока пусто: назовите голос слева — карточка переедет сюда.';
+    empty.textContent = 'Пока пусто: назовите голос справа — карточка переедет сюда.';
     doneCol.appendChild(empty);
   }
   const colFor = (id) => ((state.names[id] || '').trim() ? doneCol : reviewCol);

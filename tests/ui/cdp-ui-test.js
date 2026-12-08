@@ -136,8 +136,8 @@ async function main() {
   })()`);
   check('speaker panel is ~448 px wide', board.width >= 420 && board.width <= 480, board.width);
   check('speaker board has two lanes', board.cols.length === 2, board.cols);
-  check('lanes are titled', /требуют разбора/i.test(board.cols[0] && board.cols[0].head) &&
-    /готово/i.test(board.cols[1] && board.cols[1].head), board.cols);
+  check('lanes are titled, ready first', /готово/i.test(board.cols[0] && board.cols[0].head) &&
+    /требуют разбора/i.test(board.cols[1] && board.cols[1].head), board.cols);
   check('each speaker is in exactly one lane', board.review.length + board.done.length === board.main,
     { main: board.main, review: board.review.length, done: board.done.length, bg: board.bg });
   check('review card shows a state', /без имени|проверьте/.test(board.reviewState), board.reviewState);
