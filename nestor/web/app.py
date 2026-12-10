@@ -631,6 +631,13 @@ class Processor:
             waveform, from_cache = load_or_decode(self.library, recording, on_decode)
             if from_cache:
                 on_stage("decode", 0.06)  # cache hit: decode band done instantly
+            # The length is known as soon as the buffer exists; the UI needs it
+            # now to turn the timing history into a remaining-time estimate.
+            # transcript.duration only arrives at the very end (line below).
+            if waveform is not None and not recording.duration:
+                recording.duration = round(len(waveform) / SAMPLE_RATE, 3)
+                with contextlib.suppress(OSError):
+                    self.library.save(recording)
             # Take the envelope while the buffer is still the raw decoded audio:
             # process_file() below gets ownership of it and may filter it in
             # place. Keeping a second full-length copy around is exactly what
@@ -876,6 +883,10 @@ class Processor:
             waveform, from_cache = load_or_decode(self.library, recording, on_decode)
             if from_cache:
                 on_decode(1.0)  # cache hit: decode band done instantly
+            # Known right after decoding, so the UI can estimate the remaining
+            # time during the long diarization pass.
+            if waveform is not None and not recording.duration:
+                recording.duration = round(len(waveform) / SAMPLE_RATE, 3)
 
             recording.stage = "diarization"
             self.library.save(recording)

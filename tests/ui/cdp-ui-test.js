@@ -678,6 +678,162 @@ async function main() {
     Math.abs(mapped.during[1] - 125) < 0.001 &&
     Math.abs(mapped.during[2] - 130) < 0.001, mapped);
 
+  // ---- job progress: four stages, a stage-local percent and an estimate from
+  //      finished runs.  The old bar squeezed the whole run into bands that did
+  //      not match the time spent, so it read 16% for a job halfway through
+  //      diarization and stuck at 95% for minutes.
+  const progress = await ev(`(() => {
+    const done = (id, at, st) => ({
+      id, status: 'done', created_at: at, duration: 3600, stage_seconds: st,
+    });
+    const recs = [
+      done('d1', '2026-01-01T00:00:00+00:00', {
+        decode: 54, diarization: 360, transcription: 900, voiceprints: 36, names: 18 }),
+      done('d2', '2026-01-02T00:00:00+00:00', {
+        decode: 54, diarization: 540, transcription: 720, voiceprints: 36, names: 18 }),
+    ];
+    const cal = progressCalibration(recs);
+    const run = (p, mode) => jobProgress({
+      status: 'running', progress: p, duration: 3600, run_meta: { mode: mode || 'full' },
+    }, cal);
+    return {
+      cal,
+      decode: run(0.03),
+      diarStart: run(0.07),
+      diarHalf: run(0.16),
+      transStart: run(0.25),
+      transHalf: run(0.60),
+      voices: run(0.96),
+      gap: run(0.15, 'transcribe'),
+      speakers: run(0.5, 'speakers'),
+      transcribe: run(0.5, 'transcribe'),
+      queued: jobProgress({ status: 'queued', progress: 0, duration: 3600 }, cal),
+      noHistory: jobProgress({ status: 'running', progress: 0.16, duration: 3600 },
+        progressCalibration([])),
+    };
+  })()`);
+  check('calibration takes the median rate of finished runs',
+    progress.cal.runs === 2 &&
+    Math.abs(progress.cal.rates.decode - 0.015) < 1e-9 &&
+    Math.abs(progress.cal.rates.diarization - 0.125) < 1e-9 &&
+    Math.abs(progress.cal.rates.transcription - 0.225) < 1e-9 &&
+    Math.abs(progress.cal.rates.voices - 0.015) < 1e-9, progress.cal);
+  check('progress bands map to the four stages',
+    progress.decode.key === 'decode' && progress.decode.index === 0 &&
+    progress.diarStart.key === 'diarization' && progress.diarStart.index === 1 &&
+    progress.transStart.key === 'transcription' && progress.transStart.index === 2 &&
+    progress.voices.key === 'voices' && progress.voices.index === 3, {
+      keys: [progress.decode.key, progress.diarStart.key,
+        progress.transStart.key, progress.voices.key],
+    });
+  check('the percent is the share of the current stage',
+    progress.decode.pct === 20 && progress.diarHalf.pct === 50 &&
+    progress.transHalf.pct === 50 && progress.voices.pct === 20, {
+      decode: progress.decode.pct, diar: progress.diarHalf.pct,
+      trans: progress.transHalf.pct, voices: progress.voices.pct,
+    });
+  check('the estimate shrinks as the job advances and never goes negative',
+    progress.decode.eta > progress.diarHalf.eta &&
+    progress.diarHalf.eta > progress.transHalf.eta &&
+    progress.transHalf.eta > progress.voices.eta &&
+    progress.voices.eta > 0, {
+      decode: progress.decode.eta, diar: progress.diarHalf.eta,
+      trans: progress.transHalf.eta, voices: progress.voices.eta,
+    });
+  check('the estimate uses the remaining stages of this mode',
+    Math.abs(progress.diarHalf.eta - 1089) < 1 &&
+    Math.abs(progress.speakers.eta - 284.1) < 1 &&
+    Math.abs(progress.transcribe.eta - 574.9) < 1, {
+      full: progress.diarHalf.eta, speakers: progress.speakers.eta,
+      transcribe: progress.transcribe.eta,
+    });
+  check('speakers-only and transcribe runs mark the missing stage',
+    progress.speakers.keys.join(',') === 'decode,diarization,voices' &&
+    progress.transcribe.keys.join(',') === 'decode,transcription,voices' &&
+    progress.speakers.label === 'Спикеры' &&
+    progress.transcribe.label === 'Расшифровка', {
+      speakers: progress.speakers.keys, transcribe: progress.transcribe.keys,
+    });
+  check('a gap between bands belongs to the next stage at its start',
+    progress.gap.label === 'Расшифровка' && progress.gap.pct === 0, progress.gap);
+  check('a queued job has no percent, and no history means no ETA',
+    progress.queued.indeterminate && progress.noHistory.eta === null &&
+    progress.noHistory.indeterminate === false, {
+      queued: progress.queued.indeterminate, eta: progress.noHistory.eta,
+    });
+
+  const widget = await ev(`(() => {
+    const saved = state.recordings;
+    const done = {
+      id: 'd1', status: 'done', created_at: '2026-01-01T00:00:00+00:00',
+      duration: 3600,
+      stage_seconds: { decode: 54, diarization: 360, transcription: 900,
+        voiceprints: 36, names: 18 },
+    };
+    const runJob = {
+      id: 'j1', filename: 'первая.webm', status: 'running', stage: 'diarization',
+      progress: 0.16, duration: 3600, elapsed_sec: 310, run_meta: { mode: 'full' },
+    };
+    const queuedJob = {
+      id: 'j2', filename: 'вторая.webm', status: 'queued', stage: 'starting',
+      progress: 0, duration: 600,
+    };
+    state.recordings = [done, runJob, queuedJob];
+    state.cal = null;
+    refreshActivity();
+    const bar = document.getElementById('activity');
+    const track = document.getElementById('activity-track');
+    const segs = [...bar.querySelectorAll('.pseg')];
+    const out = {
+      hidden: bar.classList.contains('hidden'),
+      segs: segs.length,
+      active: segs.findIndex((el) => el.classList.contains('active')),
+      done: segs.map((el) => el.classList.contains('done')),
+      skipped: segs.map((el) => el.classList.contains('skipped')),
+      widths: segs.map((el) => el.firstElementChild.style.width),
+      sub: document.getElementById('brand-sub').textContent,
+      tip: bar.dataset.tip || '',
+      indeterminate: track.classList.contains('indeterminate'),
+      status: bar.dataset.status,
+    };
+    state.recordings = [queuedJob];
+    state.cal = null;
+    refreshActivity();
+    out.queuedSub = document.getElementById('brand-sub').textContent;
+    out.queuedIndeterminate = track.classList.contains('indeterminate');
+    out.queuedStatus = bar.dataset.status;
+    state.recordings = [];
+    state.cal = null;
+    refreshActivity();
+    out.emptyHidden = bar.classList.contains('hidden');
+    out.emptySub = document.getElementById('brand-sub').textContent;
+    state.recordings = saved;
+    state.cal = null;
+    state.activityId = null;
+    refreshActivity();
+    return out;
+  })()`);
+  check('the widget is four stage segments with the running job selected',
+    !widget.hidden && widget.segs === 4 && widget.active === 1 &&
+    widget.done[0] === true && widget.done[1] === false &&
+    widget.skipped.every((flag) => !flag), widget);
+  check('the active segment fills by the stage share, not the raw band',
+    widget.widths[0] === '100%' && widget.widths[1] === '50%' &&
+    widget.widths[2] === '0%' && widget.widths[3] === '0%', widget.widths);
+  check('the line names the stage, its share and the estimate',
+    /Спикеры · 50%/.test(widget.sub) && /осталось ≈19 мин/.test(widget.sub) &&
+    /в обработке: 2/.test(widget.sub), widget.sub);
+  check('the hover hint lists every job in flight',
+    /Идёт обработка: 2/.test(widget.tip) && /▶ первая\.webm/.test(widget.tip) &&
+    /вторая\.webm — в очереди/.test(widget.tip), widget.tip);
+  check('a lone queued job runs the indeterminate bar and says so',
+    widget.queuedStatus === 'queued' && widget.queuedIndeterminate &&
+    widget.queuedSub === 'в очереди', widget.queuedSub);
+  check('with nothing running the widget hides and the brand line returns',
+    widget.emptyHidden &&
+    widget.emptySub === 'расшифровка записей · локально, на процессоре',
+    widget.emptySub);
+
   // stop any pending save of the disposable copy
   await ev(`state.dirty = false; clearTimeout(state.saveTimer);`);
 

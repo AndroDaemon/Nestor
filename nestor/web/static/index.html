@@ -71,25 +71,41 @@
   .brand small { color: var(--muted); font-weight: 400; margin-left: 8px; }
   .brand small.working { color: var(--warn); }
   .activity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  /* Полоса — четыре отрезка по числу этапов: декодирование, спикеры,
+     расшифровка, голоса. Ширина у них одинаковая: отрезок показывает место в
+     конвейере, а не долю времени (диаризация занимает от 10% до 57% прогона,
+     и общая шкала из-за этого врала). Внутри отрезка — готовность этапа. */
   .activity .track {
-    width: 120px; height: 4px; border-radius: 99px; background: var(--panel-2);
-    border: 1px solid var(--line); overflow: hidden; flex: none; position: relative;
+    width: 132px; height: 6px; display: flex; gap: 2px;
+    flex: none; position: relative;
   }
-  .activity .fill {
-    display: block; height: 100%; width: 0; border-radius: 99px;
+  .activity .pseg {
+    flex: 1 1 0; min-width: 0; height: 100%; overflow: hidden;
+    border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line);
+  }
+  .activity .pseg b {
+    display: block; width: 0; height: 100%; border-radius: 99px;
     background: linear-gradient(90deg, var(--accent), var(--accent-2));
-    transition: width .5s ease;
+    /* опрос идёт раз в 1,2 с: линейный переход растягивает шаг на весь
+       интервал, и отрезок движется непрерывно, а не рывками */
+    transition: width 1.15s linear;
   }
-  /* Пока реальный прогресс ещё не пришёл (загрузка моделей, декодирование),
-     полоса "бежит" — видно, что система работает, а не зависла. */
-  .activity .fill.indeterminate {
-    width: 34% !important;
-    transition: none;
+  .activity .pseg.done b { opacity: .45; transition: width .3s ease; }
+  .activity .pseg.skipped { opacity: .3; }
+  .activity .pseg.active b { opacity: 1; }
+  .activity .track.instant .pseg b { transition: none; }
+  /* Пока реального прогресса ещё нет (старт, загрузка модели), поверх
+     отрезков бежит полоса — видно, что система работает, а не зависла. */
+  .activity .fill {
+    position: absolute; left: 0; top: 0; height: 100%; width: 34%;
+    border-radius: 99px; pointer-events: none;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
     animation: indeterminate 1.1s linear infinite;
   }
-  /* Цвет полосы — по состоянию верхней задачи в очереди: янтарный, пока она
-     ещё ждёт своей очереди, акцентный — когда реально обрабатывается. Так
-     видно, стоит ли уже ждать или ещё нет. */
+  .activity .track:not(.indeterminate) .fill { display: none; }
+  .activity .track.indeterminate .pseg { opacity: .35; }
+  /* В очереди бегущая полоса янтарная: сразу видно, что запись ещё ждёт,
+     а не обрабатывается. */
   .activity[data-status="queued"] .fill {
     background: linear-gradient(90deg, var(--warn), #fbbf24);
   }
@@ -1201,8 +1217,14 @@
 <header>
   <div class="logo" id="logo"><svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nestor"><g fill="#FFFFFF"><rect x="66" y="116" width="52" height="104" rx="26"/><rect x="148" y="70" width="52" height="196" rx="26"/><rect x="230" y="34" width="52" height="268" rx="26"/><rect x="312" y="82" width="52" height="172" rx="26"/><rect x="394" y="108" width="52" height="120" rx="26"/></g><path class="logo-wave" d="M76 412C96 342 140 342 156 402C170 456 210 460 230 402C246 352 292 352 308 406C322 458 358 456 378 402C392 370 412 354 444 348" fill="none" stroke="#FF3495" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
   <div class="brand">Nestor <small id="brand-sub">расшифровка записей · локально, на процессоре</small></div>
-  <div class="activity hidden" id="activity" title="Идёт обработка">
-    <span class="track"><i class="fill" id="activity-fill"></i></span>
+  <div class="activity hidden" id="activity" data-tip="Идёт обработка">
+    <span class="track" id="activity-track">
+      <i class="fill" id="activity-fill"></i>
+      <i class="pseg" data-seg="decode"><b></b></i>
+      <i class="pseg" data-seg="diarization"><b></b></i>
+      <i class="pseg" data-seg="transcription"><b></b></i>
+      <i class="pseg" data-seg="voices"><b></b></i>
+    </span>
     <button class="stop-btn" id="activity-stop" data-tip="Остановить обработку">⏹</button>
   </div>
   <div class="top-actions" id="top-actions">
@@ -1546,6 +1568,8 @@ const state = {
   saveTimer: null,
   poll: null,
   pollBusy: false,     // a poll is in flight: never start a second one
+  cal: null,           // stage timing calibration from finished runs
+  activityId: null,    // recording shown in the topbar activity widget
   follow: true,
   activeId: null,      // id of the segment currently being played
   activeHolding: false, // true while the frame sits on the last finished segment (pause)
@@ -1874,10 +1898,139 @@ const STAGE_RU = {
 function stageLabel(stage) { return STAGE_RU[stage] || 'обработка'; }
 function isWorking(rec) { return rec.status === 'queued' || rec.status === 'running'; }
 
-/* Rough remaining time for a running job, from its elapsed time and progress. */
-function fmtEta(elapsed, progress) {
-  if (!elapsed || !progress || progress <= 0 || progress >= 1) return '';
-  return fmtElapsed(elapsed * (1 - progress) / progress);
+/* ------------------------------------------------------------ progress model
+   The server reports one number per job, cut into fixed bands (decode
+   0.02-0.07, speakers 0.07-0.25, transcription 0.25-0.95, voices 0.95+).
+   Those bands are not shares of the run time: diarization took 10% of one
+   recording and 57% of another, yet it owns 18 points of the band map. So the
+   bands become four segments (where the job is), the percent is the share of
+   the *current* stage (how far through it), and the estimate comes from this
+   machine's finished runs (how long is left). */
+const PROGRESS_KEYS = ['decode', 'diarization', 'transcription', 'voices'];
+const PROGRESS_LABELS = {
+  decode: 'Декодирование',
+  diarization: 'Спикеры',
+  transcription: 'Расшифровка',
+  voices: 'Голоса',
+};
+const PROGRESS_PLANS = {
+  full: [
+    { key: 'decode', lo: 0.02, hi: 0.07 },
+    { key: 'diarization', lo: 0.07, hi: 0.25 },
+    { key: 'transcription', lo: 0.25, hi: 0.95 },
+    { key: 'voices', lo: 0.95, hi: 1.0 },
+  ],
+  // a speakers-only pass diarizes from 0.07 to 0.95 and never transcribes
+  speakers: [
+    { key: 'decode', lo: 0.02, hi: 0.07 },
+    { key: 'diarization', lo: 0.07, hi: 0.95 },
+    { key: 'voices', lo: 0.95, hi: 1.0 },
+  ],
+  // a re-transcription without speakers skips 0.07-0.25 (model loading)
+  transcribe: [
+    { key: 'decode', lo: 0.02, hi: 0.07 },
+    { key: 'transcription', lo: 0.25, hi: 0.95 },
+    { key: 'voices', lo: 0.95, hi: 1.0 },
+  ],
+};
+const STAGE_RATE_DEFAULT = {
+  decode: 0.016, diarization: 0.16, transcription: 0.19, voices: 0.008,
+};
+const STAGE_RATE_LIMIT = {
+  decode: [0.001, 0.2], diarization: [0.001, 2],
+  transcription: [0.01, 2], voices: [0, 0.3],
+};
+function medianOf(values) {
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+/* Expected seconds of each stage per second of audio, from the last dozen
+   finished runs on this machine (stage_seconds is written by the pipeline).
+   Only runs of 10 minutes or more count: a 30-second clip is mostly model
+   loading, and its per-second rate would inflate every estimate. A crashed
+   run that "spent" 31 hours on a one-hour file is dropped too. */
+function progressCalibration(records) {
+  const samples = { decode: [], diarization: [], transcription: [], voices: [] };
+  const done = (records || [])
+    .filter((rec) => rec.status === 'done' && rec.stage_seconds &&
+      typeof rec.stage_seconds === 'object' && (rec.duration || 0) >= 600)
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
+    .slice(-12);
+  let runs = 0;
+  for (const rec of done) {
+    const st = rec.stage_seconds;
+    const dur = Number(rec.duration) || 0;
+    const spent = Object.keys(st).reduce((sum, key) => sum + (Number(st[key]) || 0), 0);
+    if (!dur || spent > dur * 3) continue;
+    runs += 1;
+    samples.decode.push((Number(st.decode) || 0) / dur);
+    samples.diarization.push((Number(st.diarization) || 0) / dur);
+    samples.transcription.push((Number(st.transcription) || 0) / dur);
+    samples.voices.push(
+      ((Number(st.voiceprints) || 0) + (Number(st.names) || 0)) / dur);
+  }
+  const rates = {};
+  for (const key of PROGRESS_KEYS) {
+    const [lo, hi] = STAGE_RATE_LIMIT[key];
+    const values = samples[key]
+      .filter((value) => value > 0)
+      .map((value) => Math.min(hi, Math.max(lo, value)));
+    rates[key] = values.length ? medianOf(values) : STAGE_RATE_DEFAULT[key];
+  }
+  return { rates, runs };
+}
+/* Rebuilt on every poll in loadRail(); a running job sees the history grow. */
+function calibration() {
+  if (!state.cal) state.cal = progressCalibration(state.recordings);
+  return state.cal;
+}
+/* "≈14 мин" — an estimate does not need seconds. */
+function fmtEtaApprox(sec) {
+  if (!(sec > 0)) return '';
+  if (sec < 90) return 'меньше минуты';
+  const minutes = Math.round(sec / 60);
+  if (minutes < 60) return `≈${minutes} мин`;
+  return `≈${Math.floor(minutes / 60)} ч ${String(minutes % 60).padStart(2, '0')} мин`;
+}
+/* Where the job is and how long is left: ``local`` is the fraction of the
+   current stage (0..1), ``eta`` the calibrated seconds remaining (null while
+   there is no history to estimate from). */
+function jobProgress(rec, cal) {
+  const p = Math.max(0, Math.min(1, Number(rec.progress) || 0));
+  const mode = (rec.run_meta && rec.run_meta.mode) || 'full';
+  const plan = PROGRESS_PLANS[mode] || PROGRESS_PLANS.full;
+  let band = plan.find((item) => p >= item.lo && p < item.hi);
+  let local;
+  if (band) {
+    local = (p - band.lo) / (band.hi - band.lo);
+  } else {
+    // a gap between bands (skipped stage, model loading): belong to the next
+    // stage, still at its start
+    band = plan.find((item) => p < item.lo) || plan[plan.length - 1];
+    local = p < band.lo ? 0 : 1;
+  }
+  local = Math.max(0, Math.min(1, local));
+  const index = plan.indexOf(band);
+  let secondsLeft = 0;
+  if (rec.duration && cal && cal.runs) {
+    for (let i = 0; i < plan.length; i += 1) {
+      const rate = cal.rates[plan[i].key] || 0;
+      if (i < index) continue;                       // this stage is done
+      secondsLeft += i === index ? rate * (1 - local) : rate;
+    }
+    secondsLeft *= rec.duration;
+  }
+  return {
+    indeterminate: rec.status !== 'running' || !(p > 0),
+    key: band.key,
+    label: PROGRESS_LABELS[band.key],
+    index: PROGRESS_KEYS.indexOf(band.key),
+    local,
+    pct: Math.round(local * 100),
+    eta: secondsLeft > 0 ? secondsLeft : null,
+    keys: plan.map((item) => item.key),
+  };
 }
 
 /* Status dot + the short line under the name. The rail is only 130px wide, so
@@ -1891,8 +2044,11 @@ function railMeta(rec) {
   }
   if (rec.status === 'added') return 'не расшифрована';
   if (isWorking(rec)) {
+    const view = jobProgress(rec, calibration());
+    const head = view.indeterminate
+      ? stageLabel(rec.stage) : `${view.label} · ${view.pct}%`;
     const elapsed = rec.elapsed_sec != null ? ` · ${fmtElapsed(rec.elapsed_sec)}` : '';
-    return `${stageLabel(rec.stage)}${pct}${elapsed}`;
+    return head + elapsed;
   }
   return '';
 }
@@ -1919,9 +2075,11 @@ function railHint(rec) {
   } else if (rec.status === 'added') {
     hint.push('добавлена — ещё не расшифрована');
   } else {
-    hint.push(stageLabel(rec.stage) + (rec.progress ? ` · ${Math.round(rec.progress * 100)}%` : ''));
-    const eta = fmtEta(rec.elapsed_sec, rec.progress);
-    if (eta) hint.push('осталось примерно ' + eta);
+    const view = jobProgress(rec, calibration());
+    hint.push(view.indeterminate
+      ? stageLabel(rec.stage) : `${view.label} · ${view.pct}%`);
+    if (rec.elapsed_sec != null) hint.push('идёт ' + fmtElapsed(rec.elapsed_sec));
+    if (view.eta) hint.push('осталось ' + fmtEtaApprox(view.eta));
     else if (isWorking(rec)) hint.push('оценка времени появится позже');
   }
   if (rec.error) hint.push(rec.error);
@@ -2364,6 +2522,8 @@ document.addEventListener('keydown', (e) => {
 async function loadRail() {
   const data = await (await fetch('/api/recordings')).json();
   state.recordings = data.recordings || [];
+  // the estimate uses finished runs, so it is rebuilt as the list changes
+  state.cal = progressCalibration(state.recordings);
   const rail = $('rail');
   let shown = state.recordings;
   if (state.railFilter === 'busy') {
@@ -2668,11 +2828,14 @@ function renderTable() {
         } else if (rec.status === 'cancelled') {
           td.appendChild(document.createTextNode('остановлено' + pct));
         } else {
-          td.appendChild(document.createTextNode(stageLabel(rec.stage) + (isWorking(rec) ? ' ' : '')));
-          if (isWorking(rec)) {
-            const eta = fmtEta(rec.elapsed_sec, rec.progress);
-            td.appendChild(document.createTextNode(`· ${Math.round((rec.progress || 0) * 100)}%` +
-              (eta ? ` · осталось ~${eta}` : '')));
+          const view = isWorking(rec) ? jobProgress(rec, calibration()) : null;
+          td.appendChild(document.createTextNode(
+            (view && !view.indeterminate ? view.label : stageLabel(rec.stage)) +
+            (isWorking(rec) ? ' ' : '')));
+          if (view) {
+            td.appendChild(document.createTextNode(
+              (view.indeterminate ? '' : `· ${view.pct}%`) +
+              (view.eta ? ` · осталось ${fmtEtaApprox(view.eta)}` : '')));
           }
         }
       } else if (col.key === 'duration') {
@@ -2820,42 +2983,89 @@ function showRailFilterMenu(anchor) {
 /* --------------------------------------------------- topbar activity widget */
 function refreshActivity() {
   const working = (state.recordings || []).filter(isWorking);
-  const logo = $('logo'), sub = $('brand-sub'), bar = $('activity'), fill = $('activity-fill');
+  const logo = $('logo'), sub = $('brand-sub'), bar = $('activity');
+  const track = $('activity-track');
+  const segs = [...bar.querySelectorAll('.pseg')];
   if (!working.length) {
     logo.classList.remove('busy');
     sub.classList.remove('working');
     sub.textContent = BRAND_SUB;
     bar.classList.add('hidden');
-    fill.classList.remove('indeterminate');
-    fill.style.width = '0%';
+    bar.removeAttribute('data-tip');
+    track.classList.remove('indeterminate');
+    for (const el of segs) {
+      el.classList.remove('done', 'active', 'skipped');
+      el.firstElementChild.style.width = '0%';
+    }
+    state.activityId = null;
     refreshRailActivity();
     return;
   }
-  const current = working[0];
-  const pct = Math.round((current.progress || 0) * 100);
-  // Полоса окрашивается по состоянию: «в очереди» или «обрабатывается».
+  // A queued job is not "the current one" while another runs: the list is
+  // newest first, so working[0] may still be waiting behind an older job.
+  const running = working.filter((rec) => rec.status === 'running');
+  const current = running[0] || working[0];
+  const view = jobProgress(current, calibration());
+  const queued = current.status === 'queued';
   bar.dataset.status = current.status || 'running';
   logo.classList.add('busy');
   sub.classList.add('working');
-  // ETA: the same formula Buzz uses (remaining = elapsed*(1-progress)/progress)
-  const eta = fmtEta(current.elapsed_sec, current.progress);
-  // At the very start there is nothing to extrapolate from: say so instead of
-  // leaving the line bare.
-  const etaPart = eta ? ` · осталось ~${eta}` : ` · оценка появится позже`;
-  sub.textContent = working.length > 1
-    ? `${stageLabel(current.stage)} · ${pct}%${etaPart} · в обработке: ${working.length}`
-    : `${stageLabel(current.stage)} · ${pct}%${etaPart}`;
   bar.classList.remove('hidden');
-  if (pct > 0) {
-    // real progress is flowing — show it
-    fill.classList.remove('indeterminate');
-    fill.style.width = pct + '%';
-  } else {
-    // nothing measured yet (models loading, decoding) — keep the bar running
-    fill.classList.add('indeterminate');
-    fill.style.width = '';
+
+  const switched = state.activityId !== current.id;
+  state.activityId = current.id;
+  if (switched) track.classList.add('instant');
+  const active = PROGRESS_KEYS.indexOf(view.key);
+  for (let i = 0; i < segs.length; i += 1) {
+    const el = segs[i];
+    const key = PROGRESS_KEYS[i];
+    const planned = view.keys.includes(key);
+    const done = planned && i < active && !view.indeterminate;
+    const isActive = planned && i === active && !view.indeterminate;
+    el.classList.toggle('skipped', !planned);
+    el.classList.toggle('done', done);
+    el.classList.toggle('active', isActive);
+    let width = '0%';
+    if (done) width = '100%';
+    else if (isActive) width = `${(view.local * 100).toFixed(1)}%`;
+    el.firstElementChild.style.width = width;
   }
+  track.classList.toggle('indeterminate', view.indeterminate || queued);
+  if (switched) requestAnimationFrame(() => track.classList.remove('instant'));
+
+  // The percent is the share of the current stage: the segments already say
+  // where the job is, and a global number would just repeat the calibration.
+  let label = queued ? 'в очереди' : view.label;
+  if (!queued && (current.stage === 'loading' || current.stage === 'starting')) {
+    label = stageLabel(current.stage);
+  }
+  const pctPart = view.indeterminate || queued ? '' : ` · ${view.pct}%`;
+  const etaPart = !view.indeterminate && view.eta
+    ? ` · осталось ${fmtEtaApprox(view.eta)}` : '';
+  const manyPart = working.length > 1 ? ` · в обработке: ${working.length}` : '';
+  sub.textContent = `${label}${pctPart}${etaPart}${manyPart}`;
+  bar.dataset.tip = activityTip(working, current);
   refreshRailActivity();
+}
+
+/* One hover hint for the whole widget: every job in flight, with its stage,
+   share of the stage and the calibrated estimate. */
+function activityTip(working, current) {
+  const lines = [`Идёт обработка: ${working.length}`];
+  for (const rec of working) {
+    const view = jobProgress(rec, calibration());
+    let state_ = 'в очереди';
+    if (rec.status !== 'queued') {
+      state_ = view.indeterminate ? stageLabel(rec.stage) : `${view.label} · ${view.pct}%`;
+      if (!view.indeterminate && view.eta) {
+        state_ += ` · осталось ${fmtEtaApprox(view.eta)}`;
+      }
+    }
+    const elapsed = rec.elapsed_sec != null ? ` · ${fmtElapsed(rec.elapsed_sec)}` : '';
+    const mark = rec.id === current.id ? '▶' : '·';
+    lines.push(`${mark} ${rec.filename} — ${state_}${elapsed}`);
+  }
+  return lines.join('\n');
 }
 
 /* Keep the rail in step with the poll: in-flight cards change their dot colour
