@@ -255,8 +255,12 @@
       return;
     }
 
-    var offset = Number(msg.offset || record.media_offset || 0);
-    var target = Math.max(0, Number(msg.t) || 0) + offset;
+    // New messages carry the player position directly; the video element
+    // shares the container timeline with the main window's <audio>.  Fall back
+    // to transcript + media_offset for messages from an older main window.
+    var target = (msg.player != null && Number.isFinite(Number(msg.player)))
+      ? Math.max(0, Number(msg.player))
+      : Math.max(0, Number(msg.t) || 0) + Number(msg.offset || record.media_offset || 0);
 
     if (Math.abs(video.currentTime - target) > 0.25) {
       try { video.currentTime = target; } catch (err) {}

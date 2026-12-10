@@ -107,12 +107,16 @@ async function main() {
     segs: state.current.segments.length,
     clocked: state.current.segments.filter(hasWordClock).length,
     duration: audio.duration,
-    header: document.getElementById('rec-sub').innerText
+    header: document.getElementById('rec-sub').innerText,
+    probeVersion: state.current.media_probe_version || 0,
+    mapLen: Array.isArray(state.current.media_times) ? state.current.media_times.length : -1,
   })`);
   check('record opened', rec.segs > 400, rec.segs);
   check('word clocks present', rec.clocked > 400, rec.clocked);
   check('duration loaded', rec.duration > 3000, rec.duration);
   check('header has no false approx chip', !/тайминги ≈/.test(rec.header), rec.header.slice(0, 120));
+  check('old record is re-probed with the time map on open',
+    rec.probeVersion >= 3 && rec.mapLen >= 2, rec);
 
   // ---- Phase 2: speaker board, two lanes, explicit states, card transfer
   const board = await ev(`(() => {
@@ -238,28 +242,28 @@ async function main() {
              xMid: at(mid), xEdge: at(seg.start + 0.05),
              left: r.left, top: r.top, width: r.width, height: r.height };
   })()`);
-  await ev(`audio.currentTime = 0`);
+  await ev(`audio.currentTime = toPlayer(0)`);
   await clickAt(geom.xMid, geom.top + 40);
-  let afterClick = await ev(`({ t: audio.currentTime, drag: boundaryDrag.active || splitDrag.active })`);
+  let afterClick = await ev(`({ t: fromPlayer(audio.currentTime), drag: boundaryDrag.active || splitDrag.active })`);
   const clickTol = Math.max(0.6, geom.perPx * 0.75);   // one screen pixel is ~2.5 s here
   check('click seeks to the clicked point', Math.abs(afterClick.t - geom.mid) < clickTol,
     { want: geom.mid, got: afterClick.t, perPx: geom.perPx, seg: [geom.segStart, geom.segEnd] });
   check('click does not start a drag', !afterClick.drag, afterClick);
 
   await clickAt(geom.xEdge, geom.top + 40);
-  afterClick = await ev(`({ t: audio.currentTime, drag: boundaryDrag.active || splitDrag.active })`);
+  afterClick = await ev(`({ t: fromPlayer(audio.currentTime), drag: boundaryDrag.active || splitDrag.active })`);
   check('click right on a boundary still seeks near it', Math.abs(afterClick.t - geom.segStart) < Math.max(0.6, geom.perPx),
     { want: geom.segStart, got: afterClick.t, perPx: geom.perPx });
 
   // ---- a pan must not seek
-  const panStart = await ev(`audio.currentTime`);
+  const panStart = await ev(`fromPlayer(audio.currentTime)`);
   const py = geom.top + geom.height / 2;
   const px = geom.left + geom.width * 0.45;
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', buttons: 1, clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px + 140, y: py, button: 'left', buttons: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px + 140, y: py, button: 'left', buttons: 0, clickCount: 1 });
   await sleep(200);
-  const afterPan = await ev(`({ t: audio.currentTime, view: state.view })`);
+  const afterPan = await ev(`({ t: fromPlayer(audio.currentTime), view: state.view })`);
   check('pan does not seek', Math.abs(afterPan.t - panStart) < 0.01, { before: panStart, after: afterPan.t });
   check('pan changed the view', !!afterPan.view, afterPan.view);
 
@@ -322,7 +326,7 @@ async function main() {
     const wi = Math.floor(s.words.length / 2);
     return { id: s.id, t: s.words[wi].start, n: state.current.segments.length, text: s.text, wi };
   })()`);
-  await ev(`audio.currentTime = ${beforeSplit.t} + 0.05`);
+  await ev(`audio.currentTime = toPlayer(${beforeSplit.t} + 0.05)`);
   const splitInfo = await ev(`(() => {
     splitAtPlayhead();
     const m = state.splitMark;
@@ -602,6 +606,77 @@ async function main() {
   check('undo returns the speaker to review with its colour',
     undoneColor.name === '' && /review/.test(undoneColor.lane) &&
     undoneColor.color === (colorsBefore[colorTarget] || ''), undoneColor);
+
+  // ---- the transcript clock and the <audio> clock: without a map seeking
+  //      adds media_offset, highlighting and the karaoke subtract it back.
+  const sync = await ev(`(() => {
+    const savedOffset = state.current.media_offset;
+    const savedTimes = state.current.media_times;
+    state.current.media_times = [];
+    state.current.media_offset = 2;
+    state.playerAnchor = null;
+    const seg = state.current.segments.find((s) => hasWordClock(s) && s.words.length > 3)
+      || state.current.segments[0];
+    seek(seg.start + 0.05);
+    highlightActiveSegment();
+    markCurrentWord();
+    const out = {
+      offset: mediaOffset(),
+      wantPlayer: seg.start + 2.05,
+      player: audio.currentTime,
+      transcript: fromPlayer(audio.currentTime),
+      wantActive: seg.id,
+      active: state.activeId,
+      word: (document.querySelector('#segments .txt .w-now') || {}).textContent || '',
+    };
+    state.current.media_offset = savedOffset;
+    state.current.media_times = savedTimes;
+    state.playerAnchor = null;
+    seek(seg.start);
+    return out;
+  })()`);
+  check('seek adds media_offset to the player clock without a map',
+    Math.abs(sync.player - sync.wantPlayer) < 0.05, sync);
+  check('highlight subtracts media_offset back to transcript time',
+    sync.active === sync.wantActive, sync);
+  check('the player clock reads back as transcript time',
+    Math.abs(sync.transcript - (sync.wantPlayer - 2)) < 0.05, sync);
+
+  // ---- with media_times the map replaces the constant offset.  A drifting
+  //      recorder needs a growing shift, so the map must win and the seek must
+  //      still land on the requested transcript second after a round trip.
+  const mapped = await ev(`(() => {
+    const savedOffset = state.current.media_offset;
+    const savedTimes = state.current.media_times;
+    // sample -> player: +1 s at the start, +5 s by 100 s, +9 s by 200 s.
+    state.current.media_times = [[0, 1], [100, 105], [200, 209]];
+    state.current.media_offset = 1;   // must be ignored while the map is set
+    state.playerAnchor = null;
+    const samples = [0, 50, 100, 150, 200];
+    const toPlayer = samples.map((t) => sampleToPlayer(t));
+    const roundTrip = samples.map((t) => playerToSample(sampleToPlayer(t)));
+    // An anchor freezes the shift while the browser plays samples one to one.
+    const anchorSample = 120;
+    const anchorAt = sampleToPlayer(anchorSample);
+    anchorPlayer(anchorAt, anchorSample);
+    const during = [0, 5, 10].map((d) => fromPlayer(anchorAt + d));
+    state.current.media_offset = savedOffset;
+    state.current.media_times = savedTimes;
+    state.playerAnchor = null;
+    return { toPlayer, roundTrip, during, anchorSample, anchorAt };
+  })()`);
+  check('media_times maps sample seconds onto the player timeline',
+    Math.abs(mapped.toPlayer[0] - 1) < 0.001 &&
+    Math.abs(mapped.toPlayer[1] - 53) < 0.001 &&
+    Math.abs(mapped.toPlayer[2] - 105) < 0.001 &&
+    Math.abs(mapped.toPlayer[3] - 157) < 0.001 &&
+    Math.abs(mapped.toPlayer[4] - 209) < 0.001, mapped);
+  check('the sample <-> player round trip is exact',
+    mapped.roundTrip.every((t, i) => Math.abs(t - [0, 50, 100, 150, 200][i]) < 0.001), mapped);
+  check('playback after a seek keeps a constant transcript shift',
+    Math.abs(mapped.during[0] - 120) < 0.001 &&
+    Math.abs(mapped.during[1] - 125) < 0.001 &&
+    Math.abs(mapped.during[2] - 130) < 0.001, mapped);
 
   // stop any pending save of the disposable copy
   await ev(`state.dirty = false; clearTimeout(state.saveTimer);`);

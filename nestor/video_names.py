@@ -115,42 +115,109 @@ def has_video(path: Path) -> bool:
         return False
 
 
-def probe_video(path: Path) -> Tuple[bool, float]:
-    """Whether the file has a picture, and where its audio begins.
+MEDIA_PROBE_VERSION = 3
+"""Semantics version of :func:`probe_media`.
 
-    Returns ``(has_video, audio_offset)``.  ``audio_offset`` is the position of
-    the first audio frame relative to the container start, in seconds.  The
-    extracted 16 kHz track starts at that frame while a player counts from the
-    container start, so the picture must be shifted by this offset to match the
-    transcript clock.  Unknown or negative offsets are reported as ``0.0``.
+Bump it whenever the meaning of ``media_offset``/``media_times`` changes so
+records probed by an older build are refreshed on the next open.
+
+Version 2 stored only the absolute position of the first audio frame.  That is
+not enough: some recorders stamp audio packets slightly slower than the samples
+they carry, so the drift grows along the take (25 s over two hours on a real
+TrueConf file).  A player seeks by packet timestamps, while the transcript is
+built from decoded samples; a constant offset then leaves a growing mismatch.
+Version 3 adds ``media_times``: a piecewise map from decoded sample seconds to
+the same position on the container timeline.
+"""
+
+#: How often the sample-to-timeline map is sampled.  Packet timestamps already
+#: move in ~80 ms steps, so a finer grid only stores noise.
+MEDIA_MAP_STEP = 15.0
+
+
+def probe_media(path: Path) -> Tuple[bool, float, List[List[float]]]:
+    """Whether the file has a picture, where audio starts, and its time map.
+
+    Returns ``(has_video, audio_offset, media_times)``.
+
+    ``media_times`` is a list of ``[sample_seconds, player_seconds]`` pairs.
+    ``sample_seconds`` is the clock of the decoded waveform (what the ASR and
+    the waveform peaks use); ``player_seconds`` is the container/packet clock
+    that ``<audio>.currentTime`` follows.  For a healthy file the two differ by
+    a constant lead-in, but a drifting recorder makes the gap grow, which no
+    single ``media_offset`` can express.  An empty list means the file has no
+    usable audio packets.
+
+    ``audio_offset`` is the player position of the first decoded sample (the
+    first pair's player value), kept for older callers.
     """
     import av
+    import numpy as np
 
     try:
         with av.open(str(path)) as container:
-            if video_stream_index(container) is None:
-                return False, 0.0
-            offset = 0.0
-            try:
-                audio = next(
-                    (stream for stream in container.streams if stream.type == "audio"),
-                    None,
-                )
-                if audio is not None:
-                    base = float(container.start_time or 0) / 1_000_000
-                    start = audio.start_time
-                    if start is not None and audio.time_base:
-                        offset = float(start * audio.time_base) - base
-                    else:
-                        for frame in container.decode(audio):
-                            if frame.pts is not None and frame.time_base:
-                                offset = float(frame.pts * frame.time_base) - base
-                            break
-            except Exception:
-                offset = 0.0
-            return True, max(0.0, round(offset, 3))
+            has_video = video_stream_index(container) is not None
+            audio = next(
+                (stream for stream in container.streams if stream.type == "audio"),
+                None,
+            )
+            if audio is None:
+                return has_video, 0.0, []
+
+            packet_pts: List[float] = []
+            packet_samples: List[float] = []
+            cumulative = 0.0
+            last_pts = 0.0
+            last_duration = 0.0
+            for packet in container.demux(audio):
+                if packet.pts is None or packet.time_base is None:
+                    continue
+                duration = float(packet.duration * packet.time_base) if packet.duration else 0.0
+                if duration <= 0:
+                    continue
+                start = float(packet.pts * packet.time_base)
+                packet_pts.append(start)
+                packet_samples.append(cumulative)
+                cumulative += duration
+                last_pts, last_duration = start, duration
+            if not packet_pts or cumulative <= 0:
+                return has_video, 0.0, []
+
+            # Close the curve at the end of the last packet.
+            packet_pts.append(last_pts + last_duration)
+            packet_samples.append(cumulative)
+
+            grid = [0.0]
+            step = MEDIA_MAP_STEP
+            while step < cumulative - 1e-6:
+                grid.append(step)
+                step += MEDIA_MAP_STEP
+            if cumulative - grid[-1] > 1e-3:
+                grid.append(cumulative)
+
+            player = np.interp(grid, packet_samples, packet_pts)
+            # A descending timeline cannot be inverted by the UI; leave the map
+            # empty and let the constant offset fallback handle such a file.
+            if np.any(np.diff(player) < -0.25):
+                return has_video, 0.0, []
+            times = [
+                [round(float(sample), 3), round(float(where), 3)]
+                for sample, where in zip(grid, player)
+            ]
+            offset = times[0][1]
+            return has_video, max(0.0, offset), times
     except Exception:
-        return False, 0.0
+        return False, 0.0, []
+
+
+def probe_video(path: Path) -> Tuple[bool, float]:
+    """Whether the file has a picture, and where its audio begins.
+
+    Kept as a small wrapper around :func:`probe_media` for callers that only
+    need the first-sample position.
+    """
+    has_picture, offset, _times = probe_media(path)
+    return has_picture, offset
 
 
 def _container_seconds(container, video_stream) -> float:

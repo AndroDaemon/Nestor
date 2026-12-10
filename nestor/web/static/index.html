@@ -1585,6 +1585,7 @@ const state = {
   diffIds: new Set(),   // ids changed by the last speakers-only reprocess
   reprocessUndo: null,  // backend snapshot info for "вернуть прежнюю разбивку"
   resumePending: null,  // saved playhead to restore once the audio metadata is ready
+  playerAnchor: null,   // {player, sample}: start of the current playback run
   playbackRate: 1,      // remembered playback speed
   compact: false,       // hide repeated speaker names in consecutive rows
   review: null,         // guided "Назвать голоса" state
@@ -2894,7 +2895,8 @@ function saveResumeFor(id) {
   if (!id || !audio.src) return;
   try {
     localStorage.setItem(RESUME_PREFIX + id, JSON.stringify({
-      t: audio.currentTime || 0,
+      v: 2,
+      t: fromPlayer(audio.currentTime || 0),
       view: Array.isArray(state.view) ? state.view.slice(0, 2) : null,
       filter: state.filterSpeaker || null,
       active: state.activeId || null,
@@ -2912,9 +2914,11 @@ function applyResumePending() {
   const data = state.resumePending;
   state.resumePending = null;
   if (!data || !state.current) return;
-  const duration = audio.duration || state.current.duration || 0;
+  // Version 1 stored the player timeline; bring it onto the transcript one.
+  if (data.v !== 2) data.t = fromPlayer(Number(data.t) || 0);
+  const duration = timelineDuration();
   if (!(data.t > 0.2) || (duration && data.t >= duration - 0.3)) return;
-  audio.currentTime = data.t;
+  audio.currentTime = toPlayer(data.t);
   if (Array.isArray(data.view) && data.view.length === 2 &&
       Number.isFinite(data.view[0]) && Number.isFinite(data.view[1])) {
     state.view = [data.view[0], data.view[1]];
@@ -2969,6 +2973,7 @@ async function openRecording(id) {
       ? rec.reprocess_undo.changed : []
   );
   state.resumePending = loadResume(id);
+  state.playerAnchor = null;
   // the undo stack and caret memory belong to the record we are leaving: a
   // stale snapshot applied here would overwrite THIS record with the other
   // one's segments and then save them (silent data loss)
@@ -5513,7 +5518,7 @@ function soloTick() {
   if (!soloActive() || state.playUntil != null) return;
   const list = visibleSegments();
   if (!list.length) return;
-  const t = audio.currentTime;
+  const t = fromPlayer(audio.currentTime);
   if (inVisibleSegment(t)) return;
   const next = list.find(s => s.start > t);
   if (!next) {
@@ -5521,7 +5526,7 @@ function soloTick() {
     $('btn-play').textContent = '▶';
     return;
   }
-  audio.currentTime = next.start;
+  audio.currentTime = toPlayer(next.start);
   drawWave();
 }
 
@@ -5540,9 +5545,10 @@ function soloSync() {
 function soloSeekIntoView() {
   if (!state.filterSpeaker || !state.current) return;
   const list = visibleSegments();
-  if (!list.length || inVisibleSegment(audio.currentTime)) return;
-  const next = list.find(s => s.start > audio.currentTime);
-  audio.currentTime = (next || list[0]).start;
+  const now = fromPlayer(audio.currentTime);
+  if (!list.length || inVisibleSegment(now)) return;
+  const next = list.find(s => s.start > now);
+  audio.currentTime = toPlayer((next || list[0]).start);
   drawWave();
 }
 
@@ -5565,7 +5571,8 @@ function playActiveSegment() {
   if (!state.current) return;
   const list = visibleSegments();
   let seg = list.find(s => s.id === state.activeId);
-  if (!seg) seg = list.find(s => audio.currentTime >= s.start && audio.currentTime < s.end);
+  const now = fromPlayer(audio.currentTime);
+  if (!seg) seg = list.find(s => now >= s.start && now < s.end);
   if (seg) playSegment(seg);
 }
 
@@ -5963,9 +5970,10 @@ function activeOrHereSegment() {
   const list = state.current.segments;
   let seg = list.find((s) => s.id === state.activeId);
   if (seg) return seg;
-  seg = segmentAtTime(audio.currentTime || 0);
+  const now = fromPlayer(audio.currentTime || 0);
+  seg = segmentAtTime(now);
   if (seg) return seg;
-  return list.find((s) => s.start >= (audio.currentTime || 0)) || list[list.length - 1] || null;
+  return list.find((s) => s.start >= now) || list[list.length - 1] || null;
 }
 
 function mergeIntoPrevious(seg) {
@@ -6101,7 +6109,7 @@ function splitSegmentAtTime(seg, t) {
    on the word the playhead points at instead of a character-share guess. */
 function splitAtPlayhead() {
   if (!state.current) return;
-  const t = audio.currentTime || 0;
+  const t = fromPlayer(audio.currentTime || 0);
   const seg = segmentAtTime(t);
   if (!seg) return toast('Курсор вне реплики — кликните по волне внутри реплики');
   if (!canSplitAtTime(seg, t)) return toast('Здесь нет границы слова — сдвиньте курсор');
@@ -6127,9 +6135,9 @@ function markCurrentWord() {
     el.classList.remove('w-now');
   }
   if (!state.current || !state.current.segments.length) return;
-  const seg = segmentAtTime(audio.currentTime || 0);
+  const t = fromPlayer(audio.currentTime || 0);
+  const seg = segmentAtTime(t);
   if (!seg || !hasWordClock(seg)) return;
-  const t = audio.currentTime || 0;
   let wi = seg.words.findIndex((w) => t >= w.start && t < w.end);
   if (wi < 0) {
     for (let i = 0; i < seg.words.length; i++) {
@@ -6283,21 +6291,23 @@ window.addEventListener('beforeunload', saveResume);
 /* ------------------------------------------------------------------- player */
 function seek(t) {
   if (!audio.src) return;
-  audio.currentTime = Math.max(0, t);
+  const target = toPlayer(Math.max(0, t));
+  anchorPlayer(target, Math.max(0, Number(t) || 0));
+  audio.currentTime = target;
   drawWave();
   markCurrentWord();
 }
 const MIN_WINDOW_SEC = 10;   // deepest zoom: a 10 s slice of the recording
 
 function viewWindow() {
-  const duration = audio.duration || (state.current ? state.current.duration : 0) || 1;
+  const duration = timelineDuration() || 1;
   if (!state.view) return [0, duration];
   const [a, b] = state.view;
   return [Math.max(0, a), Math.min(duration, b)];
 }
 
 function setView(start, end) {
-  const duration = audio.duration || (state.current ? state.current.duration : 0) || 1;
+  const duration = timelineDuration() || 1;
   if (end - start < MIN_WINDOW_SEC) {
     // keep the window size, just clamp it into the recording bounds
     const size = Math.min(MIN_WINDOW_SEC, duration);
@@ -6310,7 +6320,7 @@ function setView(start, end) {
 
 function zoomAt(cursorSec, factor) {
   const [a, b] = viewWindow();
-  const duration = audio.duration || state.current?.duration || 1;
+  const duration = timelineDuration() || 1;
   // the point under the cursor stays under the cursor while scaling
   const left = cursorSec - a, right = b - cursorSec;
   const newLeft = Math.max(0, cursorSec - left * factor);
@@ -6334,7 +6344,7 @@ function drawWave() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
-  const duration = audio.duration || (state.current ? state.current.duration : 0) || 1;
+  const duration = timelineDuration() || 1;
   const peaks = state.peaks || [];
   const [vs, ve] = viewWindow();
   const span = ve - vs;
@@ -6487,7 +6497,7 @@ function drawWave() {
   // playhead (only while it is inside the window): magenta line + a cap, so it
   // is never confused with the blue split line or the amber bookmark
   if (audio.currentTime) {
-    const x = X(audio.currentTime);
+    const x = X(fromPlayer(audio.currentTime));
     if (x >= 0 && x <= w) {
       ctx.fillStyle = '#ff3495';
       ctx.fillRect(x, 0, 2, h);
@@ -6976,8 +6986,9 @@ function togglePlayback() {
   state.playUntil = null;
   state.prerollUntil = null;
   if (audio.paused) {
-    if (state.loop && (audio.currentTime < state.loop.start || audio.currentTime >= state.loop.end)) {
-      audio.currentTime = state.loop.start;
+    const now = fromPlayer(audio.currentTime);
+    if (state.loop && (now < state.loop.start || now >= state.loop.end)) {
+      audio.currentTime = toPlayer(state.loop.start);
     }
     soloSeekIntoView();
     audio.play().catch(() => {});
@@ -6991,7 +7002,7 @@ $('btn-play').onclick = togglePlayback;
 $('btn-cut').onclick = splitAtPlayhead;
 audio.onended = () => {
   if (state.loop) {
-    audio.currentTime = state.loop.start;
+    audio.currentTime = toPlayer(state.loop.start);
     audio.play().catch(() => {});
     return;
   }
@@ -7008,7 +7019,7 @@ audio.addEventListener('pause', soloSync);
    Highlighting is independent of the "follow" toggle: follow only scrolls. */
 function highlightActiveSegment() {
   if (!state.current) { setActiveSegmentId(null); return; }
-  const now = audio.currentTime;
+  const now = fromPlayer(audio.currentTime);
   const active = state.current.segments.find(s =>
     now >= s.start && now < s.end);
   let hold = null;
@@ -7024,7 +7035,7 @@ function highlightActiveSegment() {
     if (row) row.scrollIntoView({ block: 'nearest', behavior: 'auto' });
     // zoomed in: keep the playhead inside the visible window
     const [vs, ve] = viewWindow();
-    if (audio.currentTime < vs || audio.currentTime >= ve) {
+    if (now < vs || now >= ve) {
       const span = ve - vs;
       setView(active.start - span * 0.1, active.start - span * 0.1 + span);
     }
@@ -7051,22 +7062,23 @@ function setActiveSegmentId(id, holding = false) {
 
 audio.ontimeupdate = () => {
   // loop the active segment (L): jump back before the playUntil stop fires
-  if (state.loop && !audio.paused && audio.currentTime >= state.loop.end) {
-    audio.currentTime = state.loop.start;
+  const now = fromPlayer(audio.currentTime);
+  if (state.loop && !audio.paused && now >= state.loop.end) {
+    audio.currentTime = toPlayer(state.loop.start);
     state.playUntil = null;
     state.prerollUntil = null;
   }
-  if (state.prerollUntil != null && audio.currentTime >= state.prerollUntil) {
+  if (state.prerollUntil != null && now >= state.prerollUntil) {
     state.prerollUntil = null;
   }
   // single-segment playback (dbl-click a row): stop at the segment end
-  if (state.playUntil != null && audio.currentTime >= state.playUntil) {
+  if (state.playUntil != null && now >= state.playUntil) {
     state.playUntil = null;
     audio.pause();
     $('btn-play').textContent = '▶';
   }
-  $('t-pos').textContent = fmt(audio.currentTime);
-  $('t-dur').textContent = fmt(audio.duration || (state.current ? state.current.duration : 0));
+  $('t-pos').textContent = fmt(Math.max(0, now));
+  $('t-dur').textContent = fmt(timelineDuration());
   drawWave();
   highlightActiveSegment();
   markCurrentWord();
@@ -7078,8 +7090,9 @@ audio.ontimeupdate = () => {
   }
 };
 audio.onloadedmetadata = () => {
-  $('t-dur').textContent = fmt(audio.duration);
+  $('t-dur').textContent = fmt(timelineDuration());
   audio.playbackRate = state.playbackRate;
+  anchorPlayer(audio.currentTime || 0);
   drawWave();
   applyResumePending();
   markCurrentWord();
@@ -7109,8 +7122,110 @@ state.videoMode = (() => {
 })();
 let watchWindowRef = null;  // браузерный режим: ссылка на window.open
 
-function videoOffset() {
+/* The transcript clock counts decoded samples; <audio>.currentTime follows the
+   container timeline.  Usually the two differ by a constant lead-in, but some
+   recorders stamp audio packets slightly slower than the samples they carry,
+   so the gap grows toward the end of the take.  media_times maps sample
+   seconds onto player seconds; seeking uses it, and playback is anchored at
+   the last seek because the browser starts at the packet under the target and
+   then advances samples one to one (the offset stays put until the next seek). */
+function mediaOffset() {
   return Number(state.current && state.current.media_offset) || 0;
+}
+
+function mediaTimes() {
+  const raw = state.current && state.current.media_times;
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  return raw;
+}
+
+function playerLimit() {
+  const live = Number(audio.duration);
+  return Number.isFinite(live) && live > 0 ? Math.max(0, live - 0.02) : Infinity;
+}
+
+function sampleLimit() {
+  const map = mediaTimes();
+  if (map) return map[map.length - 1][0];
+  const exact = Number(state.current && state.current.duration);
+  return Number.isFinite(exact) && exact > 0 ? exact : 0;
+}
+
+/* Transcript second -> the same content on the player timeline. */
+function sampleToPlayer(t) {
+  const map = mediaTimes();
+  if (!map) return t + mediaOffset();
+  if (t <= map[0][0]) return map[0][1];
+  const last = map.length - 1;
+  if (t >= map[last][0]) return map[last][1];
+  let lo = 0, hi = last;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (map[mid][0] <= t) lo = mid; else hi = mid;
+  }
+  const [s0, p0] = map[lo];
+  const [s1, p1] = map[hi];
+  const span = s1 - s0;
+  return span > 0 ? p0 + ((t - s0) / span) * (p1 - p0) : p1;
+}
+
+/* Player second -> transcript second, by the container map alone. */
+function playerToSample(t) {
+  const map = mediaTimes();
+  if (!map) return t - mediaOffset();
+  if (t <= map[0][1]) return map[0][0];
+  const last = map.length - 1;
+  if (t >= map[last][1]) return map[last][0];
+  let lo = 0, hi = last;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (map[mid][1] <= t) lo = mid; else hi = mid;
+  }
+  const [s0, p0] = map[lo];
+  const [s1, p1] = map[hi];
+  const span = p1 - p0;
+  return span > 0 ? s0 + ((t - p0) / span) * (s1 - s0) : s1;
+}
+
+/* Transcript second -> player second (for audio.currentTime). */
+function toPlayer(t) {
+  const value = sampleToPlayer(Math.max(0, Number(t) || 0));
+  return Math.max(0, Math.min(playerLimit(), value));
+}
+
+/* Player second -> transcript second (for highlighting and the wave). */
+function fromPlayer(t) {
+  const player = Number(t) || 0;
+  const anchor = state.playerAnchor;
+  let sample = anchor
+    ? anchor.sample + (player - anchor.player)
+    : playerToSample(player);
+  const limit = sampleLimit();
+  if (limit > 0) sample = Math.min(limit, sample);
+  return Math.max(0, sample);
+}
+
+/* Remember where the current playback run started: after a seek the browser
+   plays samples 1:1 from there, so the transcript position advances with
+   currentTime while the seek offset stays frozen. */
+function anchorPlayer(player, sample) {
+  const p = Number(player) || 0;
+  let s = sample == null ? playerToSample(p) : Number(sample);
+  const limit = sampleLimit();
+  if (!Number.isFinite(s)) s = playerToSample(p);
+  if (limit > 0) s = Math.min(limit, s);
+  state.playerAnchor = { player: p, sample: Math.max(0, s) };
+}
+
+/* Length of the transcript timeline: the exact decoded length when known. */
+function timelineDuration() {
+  const exact = Number(state.current && state.current.duration);
+  if (Number.isFinite(exact) && exact > 0) return exact;
+  const map = mediaTimes();
+  if (map) return map[map.length - 1][0];
+  const live = Number(audio.duration);
+  if (Number.isFinite(live) && live > 0) return live;
+  return 0;
 }
 
 function saveVideoMode() {
@@ -7216,7 +7331,8 @@ function syncVideoFrame(force) {
   const el = $('video-el');
   if (!state.current || !state.current.has_video || state.videoMode !== 'pane') return;
   if (!el.src || el.readyState < 1) return;
-  const target = Math.max(0, (audio.currentTime || 0) + videoOffset());
+  // <audio> and <video> share the container timeline: no offset here.
+  const target = Math.max(0, audio.currentTime || 0);
   if (force || Math.abs((el.currentTime || 0) - target) > 0.25) {
     try { el.currentTime = target; } catch (err) {}
   }
@@ -7237,7 +7353,14 @@ function scheduleVideoSeek() {
 
 audio.addEventListener('play', () => { syncVideoFrame(true); broadcastPlayerState(); });
 audio.addEventListener('pause', () => { syncVideoFrame(true); broadcastPlayerState(); saveResume(); });
-audio.addEventListener('seeked', () => { scheduleVideoSeek(); saveResume(); });
+audio.addEventListener('seeked', () => {
+  anchorPlayer(audio.currentTime || 0);
+  highlightActiveSegment();
+  markCurrentWord();
+  drawWave();
+  scheduleVideoSeek();
+  saveResume();
+});
 audio.addEventListener('ratechange', () => { syncVideoFrame(); broadcastPlayerState(); });
 
 $('btn-video').onclick = () => setVideoPane(state.videoMode !== 'pane');
@@ -7261,7 +7384,7 @@ try { playerChannel = new BroadcastChannel('nestor-player'); } catch (err) {}
 function currentSegInfo() {
   const rec = state.current;
   if (!rec) return null;
-  const now = audio.currentTime || 0;
+  const now = fromPlayer(audio.currentTime || 0);
   let best = null;
   for (const seg of rec.segments) {
     if (seg.start <= now + 0.05) best = seg; else break;
@@ -7287,12 +7410,13 @@ function broadcastPlayerState() {
     message = {
       kind: 'state',
       rec: rec.id,
-      t: audio.currentTime || 0,
+      t: Math.max(0, fromPlayer(audio.currentTime || 0)),
+      player: Math.max(0, audio.currentTime || 0),
       playing: !audio.paused && !audio.ended,
       rate: audio.playbackRate || 1,
-      offset: videoOffset(),
+      offset: mediaOffset(),
       title: rec.title || rec.filename || '',
-      duration: rec.duration || 0,
+      duration: rec.duration || timelineDuration(),
       seg: currentSegInfo(),
     };
   }
@@ -7311,8 +7435,8 @@ if (playerChannel) {
     } else if (msg.cmd === 'pause') {
       audio.pause();
     } else if (msg.cmd === 'seek') {
-      const limit = audio.duration || state.current.duration || 0;
-      const next = (audio.currentTime || 0) + Number(msg.delta || 0);
+      const limit = timelineDuration();
+      const next = fromPlayer(audio.currentTime || 0) + Number(msg.delta || 0);
       seek(limit ? Math.max(0, Math.min(limit - 0.05, next)) : Math.max(0, next));
     } else if (msg.cmd === 'rate') {
       setPlaybackRate(Number(msg.rate));
@@ -9719,8 +9843,8 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (e.key === ' ') { e.preventDefault(); $('btn-play').click(); }
-  if (e.key === 'ArrowLeft') { e.preventDefault(); seek((audio.currentTime || 0) - 5); }
-  if (e.key === 'ArrowRight') { e.preventDefault(); seek((audio.currentTime || 0) + 5); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); seek(fromPlayer(audio.currentTime || 0) - 5); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); seek(fromPlayer(audio.currentTime || 0) + 5); }
   // J/K walk the transcript row by row; Enter plays the current row
   if (e.key === 'j' || e.key === 'J') { e.preventDefault(); moveSegment(1); }
   if (e.key === 'k' || e.key === 'K') { e.preventDefault(); moveSegment(-1); }

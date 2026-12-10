@@ -152,9 +152,19 @@ class Recording:
     # filled lazily by the API (one ffmpeg probe per record)
     has_video: bool = False
     video_checked: bool = False
-    # seconds between the container start and the first audio frame: the
-    # transcript clock starts at the audio, the picture at the container
+    # position of the first audio sample on the player timeline (seconds from
+    # the media timeline zero).  The decoder starts the transcript clock at
+    # that sample, so the UI adds this offset when seeking and subtracts it
+    # when highlighting.  media_probe_version records which probe semantics
+    # produced the value, so records probed by an older build are refreshed.
     media_offset: float = 0.0
+    # [sample_seconds, player_seconds] pairs mapping the decoded waveform clock
+    # (ASR, peaks) onto the container clock (<audio>.currentTime).  Redundant
+    # for healthy files, essential when packet timestamps drift from the sample
+    # count: a player seeks by timestamps, the transcript counts samples, and
+    # the gap grows toward the end of the recording.
+    media_times: List[List[float]] = field(default_factory=list)
+    media_probe_version: int = 0
     # id of the project (folder) this recording belongs to; empty = uncategorized
     project: Optional[str] = None
     # review state: when the transcript was last hand-edited, and when the user
@@ -210,6 +220,12 @@ class Recording:
             has_video=bool(data.get("has_video", False)),
             video_checked=bool(data.get("video_checked", False)),
             media_offset=float(data.get("media_offset", 0.0) or 0.0),
+            media_times=[
+                [float(pair[0]), float(pair[1])]
+                for pair in (data.get("media_times") or [])
+                if isinstance(pair, (list, tuple)) and len(pair) == 2
+            ],
+            media_probe_version=int(data.get("media_probe_version", 0) or 0),
             project=data.get("project"),
             edited_at=data.get("edited_at"),
             done_at=data.get("done_at"),

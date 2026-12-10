@@ -64,7 +64,7 @@ from ..library import Library, Recording, Segment, WordStamp
 from ..pipeline import JobCancelled, process_file
 from ..settings import SettingsStore
 from ..types import Turn
-from ..video_names import names_from_video, probe_video
+from ..video_names import MEDIA_PROBE_VERSION, names_from_video, probe_media
 from ..voiceprints import VoiceprintLibrary
 from ..people import PeopleLibrary
 from ..organizer import ProjectLibrary
@@ -2018,17 +2018,29 @@ def create_app(
     def ensure_video_probe(recording: Recording) -> None:
         """Learn once whether the original has a picture and where its audio starts.
 
-        Opening the container costs a few milliseconds and the answer never
-        changes, so it is cached on the record.  A running job writes the record
-        itself; skip the save there and let the next view fill the fields in.
+        Opening the container costs a few milliseconds and the answer only
+        changes when the probe semantics change, so it is cached on the record.
+        ``media_probe_version`` records the semantics that produced the cached
+        values: a record probed by an older build is refreshed once.  A running
+        job writes the record itself; skip the save there and let the next view
+        fill the fields in.
         """
-        if recording.video_checked:
+        if (
+            recording.video_checked
+            and recording.media_probe_version >= MEDIA_PROBE_VERSION
+        ):
             return
         source = lib.recording_source(recording)
-        has_video, offset = probe_video(source) if source.exists() else (False, 0.0)
+        # No source means nothing to play either, so leave the cached answer
+        # alone and retry cheaply when the file (a removable drive, say) is back.
+        if not source.exists():
+            return
+        has_video, offset, times = probe_media(source)
         recording.has_video = has_video
         recording.media_offset = offset
+        recording.media_times = times
         recording.video_checked = True
+        recording.media_probe_version = MEDIA_PROBE_VERSION
         if recording.status not in ("queued", "running"):
             lib.save(recording, create=False)
 
